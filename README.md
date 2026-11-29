@@ -121,14 +121,28 @@ Every verb runs through the same exe: `install`, `uninstall` and `status` are th
 
 ## Development
 
+The root `VERSION` file is the single version cell; it matches the newest released heading in [CHANGELOG.md](CHANGELOG.md) and that release's `v`-prefixed tag. Fetch the theme once before building: a clone has no `theme\` directory.
+
 ```powershell
+pwsh -NoProfile -File .\scripts\fetch-theme.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
-.\dist\ArcInstaller.exe --selftest
-powershell -NoProfile -File .\scripts\verify.ps1
-powershell -NoProfile -File .\tests\Test-VariantParity.ps1
 ```
 
-`--selftest` unpacks the embedded payload and checks every extracted file against the embedded manifest; exit 0 means the payload is intact. It needs an elevated shell. `verify.ps1` is a read-only host check and needs the tool root with its recorded originals. `Test-VariantParity.ps1` pins the three variant tables to the same five ids.
+The source-tree check is these three exact commands. They read the repo only and need neither elevation nor an installed tool:
+
+```powershell
+powershell -NoProfile -File .\tests\Test-VariantParity.ps1
+powershell -NoProfile -File .\tests\Test-ActionParity.ps1
+powershell -NoProfile -File .\tests\Test-DefaultIconVariant.ps1
+```
+
+Then prove the built artefact from an elevated shell. Under PowerShell 7 `&` returns before a GUI-subsystem exe exits, so read the code from `Start-Process -Wait -PassThru`; exit 0 means every extracted file matches the embedded manifest:
+
+```powershell
+Start-Process -Wait -PassThru .\dist\ArcInstaller.exe -ArgumentList '--selftest'
+```
+
+`verify.ps1` checks the installed host, not the source tree, and needs a tool root with recorded originals. The remaining scripts — `Test-PayloadManifest.ps1`, `Test-RebasePlan.ps1`, `Test-StaleStage.ps1` and `Test-UserRefreshTransport.ps1` — need a built exe, an installed host or elevation; their exact commands and prerequisites are in [AGENTS.md](AGENTS.md#checks).
 
 ## Status
 
