@@ -148,6 +148,10 @@ Start-Process -Wait -PassThru .\dist\ArcInstaller.exe -ArgumentList '--selftest'
 
 **Unverified** — as-is, use at your own risk.
 
+## License
+
+MIT — see [LICENSE](LICENSE) for the full text.
+
 ## Links
 
 - [Issues](https://github.com/nathwn12/arc-installer/issues)
