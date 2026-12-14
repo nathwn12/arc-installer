@@ -42,6 +42,7 @@ const WRITE_DAC: u32 = 0x0004_0000;
 const WRITE_OWNER: u32 = 0x0008_0000;
 const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
 const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
+const MOVEFILE_DELAY_UNTIL_REBOOT: u32 = 0x0000_0004;
 
 const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
@@ -416,19 +417,60 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
     dir_guard.taken = true;
 
     set_sddl(&dst, TEMP_SDDL, false, TAKE_SECURITY)?;
-    if unsafe { delete_file_w(wide(&dst).as_ptr()) } == 0 {
+    // Rename-swap instead of unlink+copy: live .mun files carry the
+    // READONLY attribute, which makes DeleteFileW fail with access
+    // denied even as owner. Renaming the directory entry aside works
+    // (probed live on zipfldr), and the old inode stays reachable for
+    // rollback until the new copy is verified.
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let old_path = dst.with_file_name(format!(
+        "{}.arc-old-{}-{}",
+        name,
+        std::process::id(),
+        unique
+    ));
+    if unsafe {
+        move_file_ex_w(
+            wide(&dst).as_ptr(),
+            wide(&old_path).as_ptr(),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
         return Err(anyhow!(
-            "live unlink of '{}' failed: {}",
+            "live rename-aside of '{}' failed: {}",
             dst.display(),
             io::Error::last_os_error()
         ));
     }
     if unsafe { copy_file_w(wide(&src).as_ptr(), wide(&dst).as_ptr(), 1) } == 0 {
+        let copy_err = io::Error::last_os_error();
+        let rolled_back = unsafe {
+            move_file_ex_w(
+                wide(&old_path).as_ptr(),
+                wide(&dst).as_ptr(),
+                MOVEFILE_WRITE_THROUGH,
+            )
+        } != 0;
+        if rolled_back {
+            let _ = set_sddl(&dst, &file_sddl, false, FULL_SECURITY);
+        }
         return Err(anyhow!(
-            "live copy to '{}' failed (WinSxS sibling '{}' is untouched; restore from pristine originals): {}",
+            "live copy to '{}' failed ({}; WinSxS sibling '{}' is untouched): {}",
             dst.display(),
-            siblings.first().map(|p| p.display().to_string()).unwrap_or_else(|| "<none>".into()),
-            io::Error::last_os_error()
+            if rolled_back {
+                "previous file restored".to_string()
+            } else {
+                format!("previous file preserved at '{}'", old_path.display())
+            },
+            siblings
+                .first()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "<none>".into()),
+            copy_err
         ));
     }
 
@@ -439,6 +481,24 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
             set_sddl(sibling, sddl, false, FULL_SECURITY)?;
             verify_sddl(sibling, sddl)?;
         }
+    }
+    // Best-effort cleanup of the swapped-aside previous inode, while the
+    // directory still carries the TEMP descriptor. It may still be mapped
+    // by shell processes; schedule deletion at reboot instead of failing
+    // a completed install.
+    if let Ok(md) = fs::metadata(&old_path) {
+        let mut perms = md.permissions();
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(&old_path, perms);
+    }
+    if unsafe { delete_file_w(wide(&old_path).as_ptr()) } == 0 {
+        let _ = unsafe {
+            move_file_ex_w(
+                wide(&old_path).as_ptr(),
+                std::ptr::null(),
+                MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_WRITE_THROUGH,
+            )
+        };
     }
     dir_guard.restore()?;
     dir_guard.disarm();
