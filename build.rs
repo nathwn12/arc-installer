@@ -17,7 +17,15 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={path}");
     }
-    let manifest = include_str!("src/app.manifest").replace("requireAdministrator", "asInvoker");
+    // The live-installer build keeps the manifest's requireAdministrator
+    // (the OG exe always ran elevated; live writes need it). Sandbox-only
+    // builds stay asInvoker so previews never prompt for UAC.
+    let raw_manifest = include_str!("src/app.manifest");
+    let manifest = if env::var_os("CARGO_FEATURE_LIVE_INSTALLER").is_some() {
+        raw_manifest.to_string()
+    } else {
+        raw_manifest.replace("requireAdministrator", "asInvoker")
+    };
     winresource::WindowsResource::new()
         .set_icon("icon/ArcInstaller.ico")
         .set_manifest(&manifest)
@@ -27,7 +35,9 @@ fn main() {
     // the build copies them verbatim into OUT_DIR for include_bytes!.
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     for name in ["payload.xz", "payload_index.bin"] {
-        let src = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets").join(name);
+        let src = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("assets")
+            .join(name);
         assert!(src.exists(), "missing {src:?}; run tools/build_payload.py");
         fs::copy(&src, out.join(name)).expect("copy payload asset");
     }

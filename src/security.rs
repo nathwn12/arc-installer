@@ -699,34 +699,74 @@ fn set_sddl(path: &Path, sddl: &str, is_dir: bool, security_info: u32) -> Result
         } else {
             0
         };
-        let handle = unsafe {
-            create_file_w(
-                wide(path).as_ptr(),
-                WRITE_DAC | WRITE_OWNER | READ_CONTROL,
-                FILE_SHARE_ALL,
-                null_mut(),
-                OPEN_EXISTING,
-                flags,
-                null_mut(),
-            )
+        let open = |access: u32| -> std::io::Result<*mut c_void> {
+            let handle = unsafe {
+                create_file_w(
+                    wide(path).as_ptr(),
+                    access,
+                    FILE_SHARE_ALL,
+                    null_mut(),
+                    OPEN_EXISTING,
+                    flags,
+                    null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(handle)
+            }
         };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(anyhow!(
+        let open_err = |e: &io::Error| {
+            anyhow!(
                 "live refused: cannot open '{}' for security write: {}",
                 path.display(),
-                io::Error::last_os_error()
-            ));
-        }
-        let status = unsafe { nt_set_security_object(handle, security_info, descriptor) };
-        unsafe { close_handle(handle) };
-        if status != 0 {
-            return Err(anyhow!(
+                e
+            )
+        };
+        let status_err = |status: u32| {
+            anyhow!(
                 "live refused: NtSetSecurityObject failed for '{}' (NTSTATUS 0x{:08X})",
                 path.display(),
-                status as u32
-            ));
+                status
+            )
+        };
+        match open(WRITE_DAC | WRITE_OWNER | READ_CONTROL) {
+            Ok(handle) => {
+                let status = unsafe { nt_set_security_object(handle, security_info, descriptor) };
+                unsafe { close_handle(handle) };
+                if status != 0 {
+                    return Err(status_err(status as u32));
+                }
+                Ok(())
+            }
+            Err(e)
+                if e.raw_os_error() == Some(5)
+                    && security_info & OWNER_SECURITY_INFORMATION != 0 =>
+            {
+                // Access denied opening WRITE_DAC on a TrustedInstaller-owned
+                // file. Mirror the OG takeown step: with SeTakeOwnershipPrivilege
+                // enabled, a WRITE_OWNER-only handle can still take ownership;
+                // then the combined open succeeds as the new owner.
+                let handle = open(WRITE_OWNER | READ_CONTROL).map_err(|e2| open_err(&e2))?;
+                let status = unsafe {
+                    nt_set_security_object(handle, OWNER_SECURITY_INFORMATION, descriptor)
+                };
+                unsafe { close_handle(handle) };
+                if status != 0 {
+                    return Err(status_err(status as u32));
+                }
+                let handle =
+                    open(WRITE_DAC | WRITE_OWNER | READ_CONTROL).map_err(|e2| open_err(&e2))?;
+                let status = unsafe { nt_set_security_object(handle, security_info, descriptor) };
+                unsafe { close_handle(handle) };
+                if status != 0 {
+                    return Err(status_err(status as u32));
+                }
+                Ok(())
+            }
+            Err(e) => Err(open_err(&e)),
         }
-        Ok(())
     })();
     unsafe { local_free(owned) };
     result
