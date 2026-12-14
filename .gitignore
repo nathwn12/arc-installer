@@ -12,3 +12,8 @@ desktop.ini
 
 # theme artwork: fetched by fetch-theme.ps1, never redistributed here
 /theme/
+/target/
+/tools/prepare/target/
+__pycache__/
+# stock Windows DLL resources: extracted inputs for tools/prepare, never redistributed
+/assets/stock/
