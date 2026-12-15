@@ -42,7 +42,7 @@ pub struct Options {
 }
 
 /// Explicit options win over recorded sandbox settings; a fresh run is
-/// dark-grey with zero adjustments (bin/Default-IconVariant.ps1).
+/// arc (Vanilla ARC) with zero adjustments.
 pub fn resolve_settings(options: &Options, recorded: Option<&Settings>) -> Result<Settings> {
     let mut s = match recorded {
         Some(r) => {
@@ -73,7 +73,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            variant: "dark-grey".into(),
+            variant: "arc".into(),
             blue: 0,
             dark: 0,
         }
@@ -185,7 +185,20 @@ pub fn entry() -> Result<()> {
         attach_console_if_needed();
     }
     let Some(action) = argv.first().cloned() else {
-        return launch_gui(Settings::default());
+        // Seed the GUI panel from the live recorded install so the
+        // brightness slider starts where it currently points.
+        let seeded = match recorded_settings(&live_paths().0) {
+            Some(rec) => {
+                let v = if rec.dark != 0 { rec.dark } else { rec.blue };
+                Settings {
+                    variant: "arc".to_owned(),
+                    blue: v,
+                    dark: v,
+                }
+            }
+            None => Settings::default(),
+        };
+        return launch_gui(seeded);
     };
     let rest = if argv.is_empty() {
         Vec::new()
@@ -349,7 +362,8 @@ pub fn entry() -> Result<()> {
 
     let recorded = sandbox
         .as_ref()
-        .and_then(|base| recorded_settings(&base.join("state")));
+        .and_then(|base| recorded_settings(&base.join("state")))
+        .or_else(|| recorded_settings(&live_paths().0));
     let s = resolve_settings(&options, recorded.as_ref())?;
 
     if live
@@ -386,7 +400,7 @@ pub fn entry() -> Result<()> {
                 "ArcInstaller [--selftest | --help | menu | preview --out FILE.png | ACTION --sandbox DIR]\n",
                 "  [--variant arc|dark-grey|arc-symbolic|neutral-brown|neutral-grey] [--blue N] [--dark N]\n",
                 "  [--live --confirm] [--sid SID] [--receipt PATH] [--dry-run]\n",
-                "  'symbolic' is an alias for 'arc-symbolic'; 'menu' launches the GUI; fresh default is dark-grey.\n",
+                "  'symbolic' is an alias for 'arc-symbolic'; 'menu' launches the GUI; fresh default is arc (Vanilla ARC).\n",
                 "Actions: install apply merge repair uninstall revert verify status refresh task-on task-off refresh-worker.\n",
                 "Live writes require --live --confirm and the live-installer feature."
             ));

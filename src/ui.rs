@@ -8,13 +8,8 @@ use crate::Settings;
 
 const PREVIEW_NAME: &str = "imageres.dll.mun";
 
-const VARIANTS: [(&str, &str, bool); 5] = [
-    ("arc", "Vanilla ARC (blue)", true),
-    ("dark-grey", "ARC Dark Grey", true),
-    ("arc-symbolic", "ARC Symbolic", false),
-    ("neutral-brown", "Arc Neutral Brown", false),
-    ("neutral-grey", "Arc Neutral Grey", false),
-];
+#[cfg(test)]
+const VARIANTS: [(&str, &str, bool); 1] = [("arc", "Vanilla ARC", true)];
 
 fn accent() -> Color32 {
     Color32::from_rgb(0x3E, 0x86, 0xC2)
@@ -88,7 +83,7 @@ impl ConfirmKind {
         match self {
             Self::Install => "Produces a full install result in the isolated sandbox.",
             Self::Apply => {
-                "Re-merges the selected variant with the current adjustments in the sandbox."
+                "Re-applies the built stage in the sandbox. Brightness changes take effect on Install or Merge."
             }
             Self::Revert => "Rehearses restoring the recorded originals in the sandbox.",
             Self::Repair => "Rehearses a repair against the recorded originals in the sandbox.",
@@ -114,16 +109,29 @@ enum View {
     After,
 }
 
-fn apply_preset(settings: &mut Settings, variant: &str) {
-    // Switching variant keeps the user's adjustments (no silent reset).
-    settings.variant = variant.to_owned();
+fn universal_brightness(blue: i16, dark: i16) -> i16 {
+    if dark != 0 {
+        dark
+    } else {
+        blue
+    }
+}
+
+fn project_vanilla(settings: &Settings) -> Settings {
+    let v = universal_brightness(settings.blue, settings.dark);
+    Settings {
+        variant: "arc".to_owned(),
+        blue: v,
+        dark: v,
+    }
 }
 
 fn live_badge_text() -> String {
     match crate::install::recorded_settings(&crate::live_paths().0) {
         Some(s) => format!(
-            "Live: installed ({}, blue {:+}, dark {:+})",
-            s.variant, s.blue, s.dark
+            "Live: built ({}, brightness {:+})",
+            s.variant,
+            universal_brightness(s.blue, s.dark)
         ),
         None => "Live: Not installed".to_owned(),
     }
@@ -195,6 +203,7 @@ impl ArcInstallerApp {
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         cc.egui_ctx.set_style(style);
+        let settings = project_vanilla(&settings);
         Self {
             settings,
             busy: false,
@@ -393,8 +402,8 @@ impl ArcInstallerApp {
             return;
         };
         let summary = format!(
-            "Variant: {} | blue {:+} | dark {:+}",
-            self.settings.variant, self.settings.blue, self.settings.dark
+            "Variant: arc (Vanilla ARC) | Brightness {:+} (blue {:+}, dark {:+})",
+            self.settings.dark, self.settings.blue, self.settings.dark
         );
         let recorded = crate::install::recorded_settings(&crate::live_paths().0);
         #[cfg(feature = "live-installer")]
@@ -485,9 +494,7 @@ impl ArcInstallerApp {
             egui::ScrollArea::vertical()
                 .id_salt("left")
                 .show(&mut cols[0], |ui| {
-                    self.draw_variants(ui);
-                    ui.separator();
-                    self.draw_adjustments(ui);
+                    self.draw_theme(ui);
                     ui.separator();
                     self.draw_actions(ui);
                 });
@@ -534,57 +541,54 @@ impl ArcInstallerApp {
             });
     }
 
-    fn draw_variants(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Theme variant").strong());
-        ui.label(RichText::new("Adjustments carry across variants.").weak());
-        ui.horizontal_wrapped(|ui| {
-            for (id, label, _) in VARIANTS {
-                let selected = self.settings.variant == *id;
-                let text = if selected {
-                    format!("\u{2713} {label}")
-                } else {
-                    (*label).to_owned()
-                };
-                let fill = if selected { accent() } else { panel() };
-                let button = egui::Button::new(RichText::new(text).size(12.0)).fill(fill);
-                if ui.add_sized([142.0, 32.0], button).clicked() {
-                    apply_preset(&mut self.settings, id);
-                    self.status = "Ready".to_owned();
-                }
-            }
-        });
-    }
-
-    fn draw_adjustments(&mut self, ui: &mut egui::Ui) {
+    fn draw_theme(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Theme").strong());
+        ui.label(RichText::new("\u{2713} Vanilla ARC - the original ARC icons"));
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Adjustments").strong());
-            ui.add_enabled_ui(self.settings.blue != 0 || self.settings.dark != 0, |ui| {
-                if ui.button("Reset").clicked() {
+            ui.label(RichText::new("Brightness").strong());
+            ui.add_enabled_ui(self.settings.dark != 0, |ui| {
+                if ui.button("Reset to original").clicked() {
                     self.settings.blue = 0;
                     self.settings.dark = 0;
                     self.status = "Ready".to_owned();
                 }
             });
         });
-        ui.label(RichText::new("Positive lightens. 0 is untouched.").weak());
         ui.horizontal(|ui| {
-            ui.label("Blue");
-            let r = ui.add(egui::Slider::new(&mut self.settings.blue, -100..=100).show_value(false));
-            ui.label(format!("{:+}", self.settings.blue));
+            ui.label("Darker");
+            let mut v = self.settings.dark;
+            let r = ui.add(egui::Slider::new(&mut v, -100..=100).show_value(false));
+            ui.label(format!("{:+}", v));
+            ui.label("Brighter");
             if r.changed() {
+                self.settings.blue = v;
+                self.settings.dark = v;
                 self.status = "Ready".to_owned();
             }
         });
-        ui.label(RichText::new("Blue-dominant pixels only").weak());
-        ui.horizontal(|ui| {
-            ui.label("Dark");
-            let r = ui.add(egui::Slider::new(&mut self.settings.dark, -100..=100).show_value(false));
-            ui.label(format!("{:+}", self.settings.dark));
-            if r.changed() {
-                self.status = "Ready".to_owned();
+        ui.label(
+            RichText::new("-100 darker \u{00b7} 0 untouched Vanilla ARC \u{00b7} +100 brighter.")
+                .weak(),
+        );
+        ui.label(RichText::new("Applies to blues and neutrals together.").weak());
+        if let Some(rec) = crate::install::recorded_settings(&crate::live_paths().0) {
+            if rec.variant != "arc"
+                || rec.blue != self.settings.blue
+                || rec.dark != self.settings.dark
+            {
+                ui.label(
+                    RichText::new(format!(
+                        "Recorded install: {}, blue {:+}, dark {:+}. The panel uses Vanilla ARC at {:+} until you Install.",
+                        rec.variant,
+                        rec.blue,
+                        rec.dark,
+                        universal_brightness(rec.blue, rec.dark)
+                    ))
+                    .weak(),
+                );
             }
-        });
-        ui.label(RichText::new("Neutral pixels only").weak());
+        }
     }
 
     fn draw_preview(&mut self, ui: &mut egui::Ui) {
@@ -620,18 +624,18 @@ impl ArcInstallerApp {
             }
         });
         if self.view == View::Compare {
-            if self.settings.blue == 0 && self.settings.dark == 0 {
+            if self.settings.dark == 0 {
                 ui.label(
                     RichText::new(
-                        "Before and After are identical at Blue +0 / Dark +0 - drag a slider to see the change.",
+                        "Before and After are identical at Brightness +0 - drag the slider to see the change.",
                     )
                     .weak(),
                 );
             } else {
                 ui.label(
                     RichText::new(format!(
-                        "After shows Blue {:+} / Dark {:+}.",
-                        self.settings.blue, self.settings.dark
+                        "After shows Vanilla ARC at Brightness {:+}.",
+                        self.settings.dark
                     ))
                     .weak(),
                 );
@@ -876,37 +880,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn variant_table_has_all_five_ids() {
+    fn variant_table_has_only_vanilla_arc() {
         let ids: Vec<_> = VARIANTS.iter().map(|v| v.0).collect();
-        assert_eq!(ids.len(), 5);
-        for id in [
-            "arc",
-            "dark-grey",
-            "arc-symbolic",
-            "neutral-brown",
-            "neutral-grey",
-        ] {
-            assert!(ids.contains(&id), "missing {id}");
-        }
+        assert_eq!(ids, vec!["arc"]);
+        assert!(VARIANTS[0].2, "vanilla ARC is the featured preset");
     }
 
     #[test]
-    fn exactly_two_featured_presets() {
-        let featured: Vec<_> = VARIANTS.iter().filter(|v| v.2).map(|v| v.0).collect();
-        assert_eq!(featured.len(), 2);
-        assert!(featured.contains(&"arc"));
-        assert!(featured.contains(&"dark-grey"));
+    fn universal_brightness_prefers_dark_then_blue() {
+        assert_eq!(universal_brightness(0, -60), -60);
+        assert_eq!(universal_brightness(-40, 0), -40);
+        assert_eq!(universal_brightness(0, 0), 0);
+        assert_eq!(universal_brightness(42, -17), -17);
     }
 
     #[test]
-    fn preset_keeps_both_adjustments() {
+    fn project_vanilla_forces_arc_and_syncs_axes() {
         let mut settings = Settings::default();
-        settings.blue = 42;
-        settings.dark = -17;
-        apply_preset(&mut settings, "dark-grey");
-        assert_eq!(settings.variant, "dark-grey");
-        assert_eq!(settings.blue, 42);
-        assert_eq!(settings.dark, -17);
+        settings.variant = "dark-grey".to_owned();
+        settings.blue = 0;
+        settings.dark = -60;
+        let projected = project_vanilla(&settings);
+        assert_eq!(projected.variant, "arc");
+        assert_eq!(projected.blue, -60);
+        assert_eq!(projected.dark, -60);
     }
 
     #[cfg(feature = "live-installer")]

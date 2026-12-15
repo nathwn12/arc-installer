@@ -78,8 +78,8 @@ fn isolated_roundtrip() -> anyhow::Result<()> {
     }
     let hashes = || NAMES.map(|name| Sha256::digest(fs::read(resources.join(name)).unwrap()));
     let original = hashes();
-    // Blue adjustments are an explicit arc-preset scenario, not the fresh
-    // dark-grey default.
+    // Blue adjustments are an explicit arc-preset scenario on the fresh
+    // arc default.
     let mut s = Settings {
         variant: "arc".into(),
         ..Default::default()
@@ -141,12 +141,12 @@ fn symbolic_alias_maps_to_canonical_id() -> anyhow::Result<()> {
 
 #[test]
 fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
-    // Fresh: dark-grey with zero adjustments (bin/Default-IconVariant.ps1).
+    // Fresh: Vanilla ARC with zero adjustments.
     let fresh = resolve_settings(&Options::default(), None)?;
     assert_eq!(
         fresh,
         Settings {
-            variant: "dark-grey".into(),
+            variant: "arc".into(),
             blue: 0,
             dark: 0
         }
@@ -226,6 +226,7 @@ fn cli_selftest_and_help_expose_canonical_presets() -> anyhow::Result<()> {
     assert!(help.status.success(), "{help:?}");
     let text = String::from_utf8_lossy(&help.stdout);
     assert!(text.contains("arc-symbolic"), "{text}");
+    assert!(text.contains("fresh default is arc (Vanilla ARC)"), "{text}");
     assert!(text.contains("menu"), "{text}");
     Ok(())
 }

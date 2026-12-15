@@ -941,9 +941,9 @@ fn recapture_stock_file(
     let bytes = fs::read(&dst)
         .with_context(|| format!("re-capturing {}: reading live stock file", name))?;
     // Structural proof the bytes are still a stock PE this engine can
-    // transplant onto. dark-grey is always embedded, so it serves as the
+    // transplant onto. arc is always embedded, so it serves as the
     // probe regardless of the variant being installed.
-    let themed = crate::payload::theme_pe("dark-grey", name, &bytes)
+    let themed = crate::payload::theme_pe("arc", name, &bytes)
         .with_context(|| format!("re-capturing {}: live file is not a usable stock PE", name))?;
     if themed.is_empty() {
         bail!("re-capturing {}: theme transplant produced an empty file", name);

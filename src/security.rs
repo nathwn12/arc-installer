@@ -440,10 +440,15 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
         )
     } == 0
     {
+        let err = io::Error::last_os_error();
+        // The file still sits at dst under the TEMP descriptor; put its
+        // captured descriptor back before reporting (directory restore
+        // runs via DirAclGuard Drop).
+        let _ = set_sddl(&dst, &file_sddl, false, FULL_SECURITY);
         return Err(anyhow!(
             "live rename-aside of '{}' failed: {}",
             dst.display(),
-            io::Error::last_os_error()
+            err
         ));
     }
     if unsafe { copy_file_w(wide(&src).as_ptr(), wide(&dst).as_ptr(), 1) } == 0 {
