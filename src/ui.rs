@@ -1084,4 +1084,291 @@ mod tests {
         assert!(scope_text().contains("Preview only"));
         assert!(scope_text().contains("no system files"));
     }
+
+    // Headless screenshot renderer: drives the real draw path through an
+    // egui Context with no window, no GL, and no desktop, tessellates, and
+    // rasterizes on CPU. Inert unless ARC_SCREENSHOT_OUT is set, e.g.:
+    //   $env:ARC_SCREENSHOT_OUT = "docs/screenshots/rust-main.png"
+    //   cargo test --lib render_main_screenshot_offscreen_when_requested
+    #[test]
+    fn render_main_screenshot_offscreen_when_requested() {
+        let Ok(out_path) = std::env::var("ARC_SCREENSHOT_OUT") else {
+            return;
+        };
+        use std::collections::HashMap;
+        use std::io::Write as _;
+
+        let (w, h) = (600usize, 540usize);
+        let ctx = egui::Context::default();
+        ctx.set_visuals(egui::Visuals::dark());
+        let mut style = (*ctx.style()).clone();
+        style.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::proportional(17.0),
+        );
+        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.5));
+        style.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::proportional(12.5),
+        );
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        ctx.set_style(style);
+
+        let mut settings = Settings::default();
+        settings.blue = -50;
+        settings.dark = -50;
+        let settings = project_settings(&settings);
+        let recorded = crate::install::recorded_settings(&crate::live_paths().0);
+        let live_badge = badge_text(&recorded);
+        let mut app = ArcInstallerApp {
+            settings,
+            busy: false,
+            receiver: None,
+            pending: None,
+            view: View::Compare,
+            show_advanced: false,
+            show_output: false,
+            status: "Ready".to_owned(),
+            last_action: None,
+            last_output: String::new(),
+            last_error: None,
+            base: None,
+            before_texture: None,
+            after_texture: None,
+            preview_key: None,
+            preview_error: None,
+            preview_rx: None,
+            preview_failed: None,
+            live_badge,
+            recorded,
+            last_was_live: false,
+        };
+
+        let mut textures: HashMap<egui::epaint::TextureId, ColorImage> = HashMap::new();
+        let mut primitives = None;
+        for frame in 0..80u32 {
+            let mut input = egui::RawInput::default();
+            input.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w as f32, h as f32),
+            ));
+            input.viewports.insert(
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    native_pixels_per_point: Some(1.0),
+                    ..Default::default()
+                },
+            );
+            input.time = Some(frame as f64 / 60.0);
+            input.predicted_dt = 1.0 / 60.0;
+            let out = ctx.run(input, |ctx| {
+                app.poll(ctx);
+                app.confirm_modal(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| app.draw(ui));
+            });
+            for (id, delta) in out.textures_delta.set {
+                let egui::epaint::ImageData::Color(img) = delta.image;
+                match delta.pos {
+                    None => {
+                        textures.insert(id, (*img).clone());
+                    }
+                    Some(pos) => {
+                        if let Some(dst) = textures.get_mut(&id) {
+                            let (ox, oy) = (pos[0], pos[1]);
+                            let (dw, dh) = (dst.size[0], dst.size[1]);
+                            let (sw, sh) = (img.size[0], img.size[1]);
+                            for y in 0..sh {
+                                for x in 0..sw {
+                                    let (dx, dy) = (ox + x, oy + y);
+                                    if dx < dw && dy < dh {
+                                        dst.pixels[dy * dw + dx] = img.pixels[y * sw + x];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for id in out.textures_delta.free {
+                textures.remove(&id);
+            }
+            if app.before_texture.is_some() && frame >= 2 {
+                primitives = Some(ctx.tessellate(out.shapes, 1.0));
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let prims = primitives.expect("preview textures never became ready");
+
+        let panel = ctx.style().visuals.panel_fill;
+        let init = [
+            panel.r() as f32 / 255.0,
+            panel.g() as f32 / 255.0,
+            panel.b() as f32 / 255.0,
+            1.0,
+        ];
+        let mut canvas = vec![init; w * h];
+        let sample = |img: &ColorImage, u: f32, v: f32| -> [f32; 4] {
+            let tw = img.size[0] as f32;
+            let th = img.size[1] as f32;
+            let x = (u * (tw - 1.0)).clamp(0.0, tw - 1.0);
+            let y = (v * (th - 1.0)).clamp(0.0, th - 1.0);
+            let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+            let (x1, y1) = (
+                (x0 + 1).min(img.size[0] - 1),
+                (y0 + 1).min(img.size[1] - 1),
+            );
+            let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+            let c = |xx: usize, yy: usize| {
+                let p = img.pixels[yy * img.size[0] + xx];
+                [
+                    p.r() as f32 / 255.0,
+                    p.g() as f32 / 255.0,
+                    p.b() as f32 / 255.0,
+                    p.a() as f32 / 255.0,
+                ]
+            };
+            let (c00, c10, c01, c11) = (c(x0, y0), c(x1, y0), c(x0, y1), c(x1, y1));
+            std::array::from_fn(|i| {
+                let t0 = c00[i] * (1.0 - fx) + c10[i] * fx;
+                let t1 = c01[i] * (1.0 - fx) + c11[i] * fx;
+                t0 * (1.0 - fy) + t1 * fy
+            })
+        };
+        for prim in &prims {
+            let egui::epaint::Primitive::Mesh(mesh) = &prim.primitive else {
+                continue;
+            };
+            let Some(tex) = textures.get(&mesh.texture_id) else {
+                continue;
+            };
+            let clip = prim.clip_rect;
+            let cx0 = clip.min.x.max(0.0) as i32;
+            let cy0 = clip.min.y.max(0.0) as i32;
+            let cx1 = (clip.max.x.ceil() as i32).min(w as i32);
+            let cy1 = (clip.max.y.ceil() as i32).min(h as i32);
+            for tri in mesh.indices.chunks_exact(3) {
+                let a = &mesh.vertices[tri[0] as usize];
+                let b = &mesh.vertices[tri[1] as usize];
+                let c = &mesh.vertices[tri[2] as usize];
+                let minx = (a.pos.x.min(b.pos.x).min(c.pos.x).floor() as i32).max(cx0);
+                let maxx = (a.pos.x.max(b.pos.x).max(c.pos.x).ceil() as i32).min(cx1);
+                let miny = (a.pos.y.min(b.pos.y).min(c.pos.y).floor() as i32).max(cy0);
+                let maxy = (a.pos.y.max(b.pos.y).max(c.pos.y).ceil() as i32).min(cy1);
+                let denom =
+                    (b.pos.y - c.pos.y) * (a.pos.x - c.pos.x) + (c.pos.x - b.pos.x) * (a.pos.y - c.pos.y);
+                if denom.abs() < 1e-9 {
+                    continue;
+                }
+                for py in miny..maxy {
+                    for px in minx..maxx {
+                        let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+                        let w0 = ((b.pos.y - c.pos.y) * (fx - c.pos.x)
+                            + (c.pos.x - b.pos.x) * (fy - c.pos.y))
+                            / denom;
+                        let w1 = ((c.pos.y - a.pos.y) * (fx - c.pos.x)
+                            + (a.pos.x - c.pos.x) * (fy - c.pos.y))
+                            / denom;
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                            continue;
+                        }
+                        let uv = egui::Pos2::new(
+                            w0 * a.uv.x + w1 * b.uv.x + w2 * c.uv.x,
+                            w0 * a.uv.y + w1 * b.uv.y + w2 * c.uv.y,
+                        );
+                        let vc = [
+                            w0 * a.color.r() as f32 + w1 * b.color.r() as f32
+                                + w2 * c.color.r() as f32,
+                            w0 * a.color.g() as f32 + w1 * b.color.g() as f32
+                                + w2 * c.color.g() as f32,
+                            w0 * a.color.b() as f32 + w1 * b.color.b() as f32
+                                + w2 * c.color.b() as f32,
+                            w0 * a.color.a() as f32 + w1 * b.color.a() as f32
+                                + w2 * c.color.a() as f32,
+                        ];
+                        let vc = [
+                            vc[0] / 255.0,
+                            vc[1] / 255.0,
+                            vc[2] / 255.0,
+                            vc[3] / 255.0,
+                        ];
+                        let tx = sample(tex, uv.x, uv.y);
+                        let src = [vc[0] * tx[0], vc[1] * tx[1], vc[2] * tx[2], vc[3] * tx[3]];
+                        let dst = &mut canvas[py as usize * w + px as usize];
+                        let inv = 1.0 - src[3];
+                        dst[0] = src[0] + dst[0] * inv;
+                        dst[1] = src[1] + dst[1] * inv;
+                        dst[2] = src[2] + dst[2] * inv;
+                        dst[3] = src[3] + dst[3] * inv;
+                    }
+                }
+            }
+        }
+
+        let mut rgba = vec![0u8; w * h * 4];
+        let (mut sum, mut sumsq) = (0f64, 0f64);
+        for (i, p) in canvas.iter().enumerate() {
+            let a = p[3].clamp(0.0, 1.0);
+            let un = |v: f32| {
+                if a > 0.003 {
+                    (v / a).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+            rgba[i * 4] = (un(p[0]) * 255.0).round() as u8;
+            rgba[i * 4 + 1] = (un(p[1]) * 255.0).round() as u8;
+            rgba[i * 4 + 2] = (un(p[2]) * 255.0).round() as u8;
+            rgba[i * 4 + 3] = (a * 255.0).round() as u8;
+            let lum = 0.299 * rgba[i * 4] as f64
+                + 0.587 * rgba[i * 4 + 1] as f64
+                + 0.114 * rgba[i * 4 + 2] as f64;
+            sum += lum;
+            sumsq += lum * lum;
+        }
+        let n = (w * h) as f64;
+        let mean = sum / n;
+        let sd = (sumsq / n - mean * mean).max(0.0).sqrt();
+        eprintln!("offscreen render: mean={mean:.1} sd={sd:.1} prims={}", prims.len());
+        assert!(sd > 12.0, "rendered screenshot looks blank (sd={sd:.1})");
+
+        fn crc_update(mut crc: u32, bytes: &[u8]) -> u32 {
+            for &b in bytes {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+                }
+            }
+            crc
+        }
+        fn chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(ty);
+            out.extend_from_slice(data);
+            let crc = crc_update(crc_update(0xFFFF_FFFF, ty), data) ^ 0xFFFF_FFFF;
+            out.extend_from_slice(&crc.to_be_bytes());
+        }
+        let mut raw = Vec::with_capacity((w * 4 + 1) * h);
+        for y in 0..h {
+            raw.push(0u8);
+            raw.extend_from_slice(&rgba[y * w * 4..(y + 1) * w * 4]);
+        }
+        let mut enc =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(&raw).expect("zlib write");
+        let idat = enc.finish().expect("zlib finish");
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+        ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut png, b"IHDR", &ihdr);
+        chunk(&mut png, b"IDAT", &idat);
+        chunk(&mut png, b"IEND", &[]);
+        std::fs::write(&out_path, &png).expect("write screenshot png");
+        eprintln!("wrote {out_path} ({} bytes)", png.len());
+    }
 }
