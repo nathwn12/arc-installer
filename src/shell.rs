@@ -950,35 +950,11 @@ fn refresh_all_live(root: &Path) -> Result<String> {
             ));
             continue;
         }
-        if p.session_id == my_session && p.sid.eq_ignore_ascii_case(&my_sid) && my_session != 0 {
-            let deleted = drop_caches(&p.path);
-            let stopped = stop_explorer(my_session);
-            if !stopped.is_empty() {
-                std::thread::sleep(Duration::from_millis(1500));
-            }
-            let (running, _pids, note) = start_explorer(my_session)?;
-            if running {
-                rows.push(format!(
-                    "session {} {} [in-process] ok {}",
-                    p.session_id, p.account, note
-                ));
-                parts.push(format!(
-                    "session {} {} [in-process; {} cache files]",
-                    p.session_id,
-                    p.account,
-                    deleted.len()
-                ));
-            } else {
-                rows.push(format!(
-                    "session {} {} [in-process] FAIL {}",
-                    p.session_id, p.account, note
-                ));
-                failures.push(format!(
-                    "{} (session {}): {}",
-                    p.account, p.session_id, note
-                ));
-            }
-        } else {
+        {
+            // Every profile, including our own session, goes through the
+            // scheduled LIMITED worker. Restarting Explorer from this
+            // elevated process would leave Explorer running elevated,
+            // which breaks drag-and-drop elevation prompts for good.
             let (ok, note) = schedule_worker(root, p)?;
             if ok {
                 rows.push(format!(
@@ -1151,6 +1127,13 @@ fn refresh_worker_live(root: &Path, spec: &WorkerSpec) -> Result<String> {
             "refresh-worker: dry-run ok in session {} as {}",
             my_session, sid
         ));
+    }
+    // Explorer must stop BEFORE the cache drop: while it runs, the
+    // iconcache databases are locked and remove_file silently fails,
+    // leaving the stale icons in place.
+    let stopped = win::stop_explorer(my_session);
+    if !stopped.is_empty() {
+        std::thread::sleep(Duration::from_millis(1500));
     }
     let deleted = drop_caches(Path::new(&profile_path));
     let (running, pids, note) = start_explorer(my_session)?;

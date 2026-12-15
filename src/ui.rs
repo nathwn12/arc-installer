@@ -113,7 +113,7 @@ impl ConfirmKind {
             Self::RefreshWorker => "Rehearses the refresh-worker plan in the sandbox.",
             #[cfg(feature = "live-installer")]
             Self::LiveInstall => {
-                "REAL install on this PC: downloads Arc, writes the real theme files,                  and records the install. Sandbox previews change nothing."
+                "REAL install on this PC: writes the embedded Arc theme files, records the install, then refreshes the icon cache and restarts Explorer so the icons change at once. Sandbox previews change nothing."
             }
         }
     }

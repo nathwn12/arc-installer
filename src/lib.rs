@@ -143,7 +143,27 @@ pub fn run(action: &str, s: &Settings, root: &Path, system: &Path, live: bool) -
             shell::run(action, root, live)
         }
         "install" | "apply" | "merge" | "repair" | "uninstall" | "revert" | "verify" | "status" => {
-            install::run(action_head, &s, root, system, live)
+            let out = install::run(action_head, &s, root, system, live)?;
+            // One click must be the whole job: after a LIVE file change,
+            // refresh the shell icon cache and restart Explorer so the new
+            // icons show immediately, with no second button to press. A
+            // refresh failure is reported in the output but never turns a
+            // verified install into a failure.
+            let changed_live = live
+                && matches!(
+                    action_head,
+                    "install" | "apply" | "repair" | "uninstall" | "revert"
+                );
+            if changed_live {
+                match shell::run("refresh", root, true) {
+                    Ok(refresh) => Ok(format!("{out}\n{refresh}")),
+                    Err(err) => Ok(format!(
+                        "{out}\nREFRESH-SKIPPED: icon cache refresh did not complete ({err:#}); press Refresh cache to apply the new icons."
+                    )),
+                }
+            } else {
+                Ok(out)
+            }
         }
         _ => bail!("Unknown action: {action}"),
     }
