@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "arc-installer"
-version = "0.2.2"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "eframe",

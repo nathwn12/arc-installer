@@ -18,6 +18,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   payload root, and each script resolves `bin\` from the tool root, so the
   installed path and every installed command are unchanged.
 
+## [1.0.0] — 2026-12-15
+
+### Added
+
+- **Rust rewrite is now the shipping exe.** `src\main.rs` + `src\lib.rs`
+  (Cargo, `cargo build --release`) replaces the C# OG exe as the product.
+  The theme payload is embedded in the exe from committed assets — no fetch
+  step, no PowerShell or .NET build. All five ARC variants ship embedded
+  (`arc`, `dark-grey`, `arc-symbolic`, `neutral-brown`, `neutral-grey`;
+  default `arc`), with one brightness slider (-100..100) whose AMOLED glow
+  applies over PNG and Dib32 resources.
+- **Version resources.** `build.rs` stamps `FileVersion`/`ProductVersion`
+  from the `VERSION` file (`<VERSION>.0`) plus `FileDescription`/
+  `ProductName`, and `src\app.manifest` carries the
+  `nathwn12.ArcInstaller` assembly identity.
+
+### Changed
+
+- **CLI is positional.** `ArcInstaller install --live --confirm --variant
+  neutral-brown`; actions are `install apply merge repair uninstall revert
+  verify status refresh task-on task-off refresh-worker`, and `--blue` /
+  `--dark` take -100..100. Live writes require `--live --confirm`. Running
+  with no arguments opens the GUI. The OG `--cli -Action -Yes` syntax is
+  gone with the C# exe.
+- **`live-installer` is the default build.** `cargo build` now produces the
+  live installer (manifest `requireAdministrator`); `--no-default-features`
+  remains the sandbox-only build whose manifest `build.rs` swaps to
+  `asInvoker`.
+- **Security-descriptor verify is semantic.** Live-file verification
+  compares ACE sets instead of SDDL strings, so equivalent descriptors no
+  longer read as drift.
+- **Simplified production GUI.** One **Install ARC** action; **Restore
+  original icons** appears once installed; Advanced holds diagnostics,
+  recovery, and preview-only tinkering. The GUI no longer uses sandbox
+  wording — previews say so plainly.
+
+### Fixed
+
+- **Shell refresh is automatic after every live change.** Install, apply,
+  repair, uninstall and revert now clear the icon cache and restart
+  Explorer in the same run — one click is the whole job, with no second
+  Refresh step. Explorer restarts as the logged-on user, never elevated.
+- **Refresh worker stops Explorer before dropping caches.** The worker now
+  stops the shell before deleting the icon and thumbnail caches it
+  previously raced, so the drop itself completes.
+
 ## [0.2.2] — 2026-11-09
 
 ### Added

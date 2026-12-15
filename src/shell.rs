@@ -170,6 +170,7 @@ fn path_key(p: &Path) -> String {
     s.to_ascii_lowercase()
 }
 
+#[cfg(test)]
 fn safe_join(base: &Path, leaf: &str) -> Option<PathBuf> {
     if leaf.is_empty() || Path::new(leaf).is_absolute() {
         return None;
@@ -767,7 +768,7 @@ mod win {
 #[cfg(windows)]
 use win::{
     current_session, current_user_sid, enumerate_sessions, explorer_pids, profile_list,
-    profile_path_by_sid, start_explorer, stop_explorer,
+    profile_path_by_sid, start_explorer,
 };
 
 #[cfg(windows)]

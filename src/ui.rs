@@ -80,40 +80,54 @@ impl ConfirmKind {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Install => "Build install preview (sandbox)",
-            Self::Apply => "Apply",
-            Self::Revert => "Revert",
+            Self::Install => "Preview install",
+            Self::Apply => "Apply built theme",
+            Self::Revert => "Restore originals",
             Self::Repair => "Repair",
-            Self::Uninstall => "Uninstall",
-            Self::Refresh => "Refresh cache",
-            Self::Merge => "Build merged payload (sandbox)",
-            Self::TaskOn => "Build task-on preview (sandbox)",
-            Self::TaskOff => "Build task-off preview (sandbox)",
-            Self::RefreshWorker => "Build refresh-worker preview (sandbox)",
+            Self::Uninstall => "Uninstall ARC",
+            Self::Refresh => "Refresh icons",
+            Self::Merge => "Build theme files",
+            Self::TaskOn => "Turn on boot repair",
+            Self::TaskOff => "Turn off boot repair",
+            Self::RefreshWorker => "Refresh worker preview",
             #[cfg(feature = "live-installer")]
-            Self::LiveInstall => "Install ARC (LIVE)",
+            Self::LiveInstall => "Install ARC",
         }
     }
 
     fn detail(self) -> &'static str {
         match self {
-            Self::Install => "Produces a full install result in the isolated sandbox.",
+            Self::Install => {
+                "Runs the full install against a copy of the system files. Nothing on this PC changes."
+            }
             Self::Apply => {
-                "Re-applies the built stage in the sandbox. Brightness changes take effect on Install or Merge."
+                "Applies the built theme files. With a recorded install this acts on this PC; otherwise it runs against a copy. Brightness changes take effect on Install."
             }
-            Self::Revert => "Rehearses restoring the recorded originals in the sandbox.",
-            Self::Repair => "Rehearses a repair against the recorded originals in the sandbox.",
+            Self::Revert => {
+                "Restores the recorded Windows originals. With a recorded install this acts on this PC; otherwise it runs against a copy."
+            }
+            Self::Repair => {
+                "Re-applies the recorded theme if the live files drifted. With a recorded install this acts on this PC; otherwise it runs against a copy."
+            }
             Self::Uninstall => {
-                "Rehearses stock-file restoration and manifest removal in the sandbox."
+                "Restores stock Windows icons and removes ARC from this PC. With a recorded install this acts on this PC; otherwise it runs against a copy."
             }
-            Self::Refresh => "Rehearses the cache-refresh step in the sandbox.",
-            Self::Merge => "Builds the merged payload under the sandbox install root only.",
-            Self::TaskOn => "Rehearses task registration in the sandbox.",
-            Self::TaskOff => "Rehearses task removal in the sandbox.",
-            Self::RefreshWorker => "Rehearses the refresh-worker plan in the sandbox.",
+            Self::Refresh => {
+                "Clears the icon cache and restarts Explorer so icons update now. With a recorded install this acts on this PC; otherwise it only rehearses the plan."
+            }
+            Self::Merge => "Builds the merged theme files against a copy only.",
+            Self::TaskOn => {
+                "Preview only: would register a task that repairs the theme shortly after boot. Nothing is registered."
+            }
+            Self::TaskOff => {
+                "Preview only: would remove the boot-time repair task. Nothing is removed."
+            }
+            Self::RefreshWorker => {
+                "Preview only: would clear the icon cache and restart Explorer as the logged-on user. Nothing happens."
+            }
             #[cfg(feature = "live-installer")]
             Self::LiveInstall => {
-                "REAL install on this PC: writes the embedded Arc theme files, records the install, then refreshes the icon cache and restarts Explorer so the icons change at once. Sandbox previews change nothing."
+                "Installs the selected ARC theme on this PC, records the install, then refreshes the icon cache and restarts Explorer so the icons change at once."
             }
         }
     }
@@ -145,17 +159,19 @@ fn project_settings(settings: &Settings) -> Settings {
     }
 }
 
-fn live_badge_text() -> String {
-    match crate::install::recorded_settings(&crate::live_paths().0) {
+fn badge_text(recorded: &Option<Settings>) -> String {
+    match recorded {
         Some(s) => format!(
-            "Live: built ({}, brightness {:+})",
-            s.variant,
+            "Installed: {} at brightness {:+}",
+            variant_label(&s.variant),
             universal_brightness(s.blue, s.dark)
         ),
-        None => "Live: Not installed".to_owned(),
+        None => "Not installed yet".to_owned(),
     }
 }
 
+#[cfg(test)]
+#[allow(unused_variables)]
 fn confirm_scope(kind: ConfirmKind) -> &'static str {
     #[cfg(feature = "live-installer")]
     if kind == ConfirmKind::LiveInstall {
@@ -165,7 +181,7 @@ fn confirm_scope(kind: ConfirmKind) -> &'static str {
 }
 
 fn scope_text() -> &'static str {
-    "Sandbox preview: no host files are changed."
+    "Preview only: no system files are changed."
 }
 
 fn load_base(variant: &str) -> anyhow::Result<RgbaImage> {
@@ -208,7 +224,10 @@ struct ArcInstallerApp {
     after_texture: Option<TextureHandle>,
     preview_key: Option<(String, i16, i16)>,
     preview_error: Option<String>,
+    preview_rx: Option<Receiver<((String, i16, i16), Result<RgbaImage, String>)>>,
+    preview_failed: Option<(String, i16, i16)>,
     live_badge: String,
+    recorded: Option<Settings>,
     last_was_live: bool,
 }
 
@@ -223,6 +242,8 @@ impl ArcInstallerApp {
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         cc.egui_ctx.set_style(style);
         let settings = project_settings(&settings);
+        let recorded = crate::install::recorded_settings(&crate::live_paths().0);
+        let live_badge = badge_text(&recorded);
         Self {
             settings,
             busy: false,
@@ -240,7 +261,10 @@ impl ArcInstallerApp {
             after_texture: None,
             preview_key: None,
             preview_error: None,
-            live_badge: live_badge_text(),
+            preview_rx: None,
+            preview_failed: None,
+            live_badge,
+            recorded,
             last_was_live: false,
         }
     }
@@ -261,7 +285,8 @@ impl ArcInstallerApp {
                 self.status = format!("{} completed", self.last_action.as_deref().unwrap_or("Action"));
                 self.show_output = true;
                 if self.last_was_live {
-                    self.live_badge = live_badge_text();
+                    self.recorded = crate::install::recorded_settings(&crate::live_paths().0);
+                    self.live_badge = badge_text(&self.recorded);
                 }
                 self.last_was_live = false;
                 self.busy = false;
@@ -315,6 +340,7 @@ impl ArcInstallerApp {
         });
     }
 
+    #[cfg(feature = "live-installer")]
     fn spawn_live_kind(&mut self, ctx: &egui::Context, action: &'static str) {
         if self.busy {
             return;
@@ -390,21 +416,60 @@ impl ArcInstallerApp {
         if self.preview_key.as_ref() == Some(&key) {
             return;
         }
-        let key = key;
+
+        // Collect a finished background load, if any. A result for a stale
+        // variant is dropped; the current variant loads next.
+        if self.preview_rx.is_some() {
+            let outcome = match self.preview_rx.as_ref().unwrap().try_recv() {
+                Ok(v) => Some(v),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    return;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => None,
+            };
+            self.preview_rx = None;
+            if let Some((rkey, res)) = outcome {
+                if rkey.0 == self.settings.variant {
+                    match res {
+                        Ok(rgba) => {
+                            self.base = Some((rkey.0, rgba));
+                            self.preview_error = None;
+                            self.preview_failed = None;
+                        }
+                        Err(err) => {
+                            self.preview_error = Some(err);
+                            self.preview_failed = Some(key.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        if self.preview_failed.as_ref() == Some(&key) {
+            return;
+        }
 
         if self.base.as_ref().map(|b| b.0.as_str()) != Some(self.settings.variant.as_str()) {
             self.base = None;
             self.before_texture = None;
             self.after_texture = None;
-            match load_base(&self.settings.variant) {
-                Ok(rgba) => {
-                    self.base = Some((self.settings.variant.clone(), rgba));
-                    self.preview_error = None;
-                }
-                Err(err) => self.preview_error = Some(format!("{err:#}")),
-            }
+            // Load off the UI thread: payload decode plus PE rebuild must
+            // never block the first paint or a variant switch.
+            let (tx, rx) = mpsc::channel();
+            self.preview_rx = Some(rx);
+            let variant = self.settings.variant.clone();
+            let load_key = key.clone();
+            let wake = ctx.clone();
+            std::thread::spawn(move || {
+                let res = load_base(&variant).map_err(|err| format!("{err:#}"));
+                let _ = tx.send((load_key, res));
+                wake.request_repaint();
+            });
+            return;
         }
 
+        // Base image is ready: brightness adjustment is cheap and local.
         if let Some((_, rgba)) = &self.base {
             let mut adjusted = rgba.clone();
             crate::color::adjust_sized(
@@ -426,17 +491,15 @@ impl ArcInstallerApp {
             return;
         };
         let summary = format!(
-            "Variant: {} ({}) | Brightness {:+} (blue {:+}, dark {:+})",
-            self.settings.variant,
+            "Theme: {} · Brightness {:+}",
             variant_label(&self.settings.variant),
-            self.settings.dark,
-            self.settings.blue,
             self.settings.dark
         );
-        let recorded = crate::install::recorded_settings(&crate::live_paths().0);
+        #[cfg(feature = "live-installer")]
+        let recorded_present = self.recorded.is_some();
         #[cfg(feature = "live-installer")]
         let live_now = kind == ConfirmKind::LiveInstall
-            || (recorded.is_some()
+            || (recorded_present
                 && matches!(
                     kind,
                     ConfirmKind::Apply
@@ -459,12 +522,6 @@ impl ArcInstallerApp {
                 ui.colored_label(accent(), scope_text());
             }
             ui.label(RichText::new(summary).weak());
-            if recorded.is_some() {
-                ui.label(
-                    RichText::new("Recorded live install present: lifecycle actions act LIVE.")
-                        .weak(),
-                );
-            }
             ui.add_space(8.0);
             ui.separator();
             ui.horizontal(|ui| {
@@ -490,7 +547,7 @@ impl ArcInstallerApp {
             {
                 if kind == ConfirmKind::LiveInstall {
                     self.spawn_live_kind(ctx, "install");
-                } else if recorded.is_some()
+                } else if recorded_present
                     && matches!(
                         kind,
                         ConfirmKind::Apply
@@ -550,19 +607,9 @@ impl ArcInstallerApp {
                     ui.label(RichText::new("\u{25CF}").color(color).size(11.0));
                     ui.strong(self.status.as_str());
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(!self.busy, |ui| {
-                        if ui.button("Check status").clicked() {
-                            self.spawn_status(ui.ctx(), "status");
-                        }
-                        if ui.button("Verify").clicked() {
-                            self.spawn_status(ui.ctx(), "verify");
-                        }
-                    });
-                    if self.busy {
-                        ui.label(RichText::new("working...").weak());
-                    }
-                });
+                if self.busy {
+                    ui.label(RichText::new("working...").weak());
+                }
                 if let Some(err) = &self.last_error {
                     ui.colored_label(danger(), format!("Last error: {err}"));
                 }
@@ -573,14 +620,17 @@ impl ArcInstallerApp {
         ui.label(RichText::new("Theme").strong());
         for (id, label, featured) in VARIANTS {
             let selected = self.settings.variant == id;
+            let _ = featured;
             let text = if selected {
                 format!("\u{2713} {label}")
-            } else if featured {
-                format!("{label} (default)")
             } else {
                 label.to_owned()
             };
-            if ui.selectable_value(&mut self.settings.variant, id.to_owned(), text).clicked() {
+            let clicked = ui.add_enabled_ui(!self.busy, |ui| {
+                ui.selectable_value(&mut self.settings.variant, id.to_owned(), text)
+                    .clicked()
+            });
+            if clicked.inner {
                 self.status = "Ready".to_owned();
             }
         }
@@ -598,7 +648,10 @@ impl ArcInstallerApp {
         ui.horizontal(|ui| {
             ui.label("Darker");
             let mut v = self.settings.dark;
-            let r = ui.add(egui::Slider::new(&mut v, -100..=100).show_value(false));
+            let r = ui.add_enabled(
+                !self.busy,
+                egui::Slider::new(&mut v, -100..=100).show_value(false),
+            );
             ui.label(format!("{:+}", v));
             ui.label("Brighter");
             if r.changed() {
@@ -608,26 +661,16 @@ impl ArcInstallerApp {
             }
         });
         ui.label(
-            RichText::new(format!(
-                "-100 darker \u{00b7} 0 untouched {} \u{00b7} +100 brighter.",
-                variant_label(&self.settings.variant)
-            ))
-            .weak(),
+            RichText::new("-100 darker \u{00b7} 0 original \u{00b7} +100 brighter.").weak(),
         );
-        ui.label(RichText::new("Applies to blues and neutrals together.").weak());
-        if let Some(rec) = crate::install::recorded_settings(&crate::live_paths().0) {
-            if rec.variant != self.settings.variant
-                || rec.blue != self.settings.blue
-                || rec.dark != self.settings.dark
-            {
+        if let Some(rec) = &self.recorded {
+            let installed_v = universal_brightness(rec.blue, rec.dark);
+            if rec.variant != self.settings.variant || installed_v != self.settings.dark {
                 ui.label(
                     RichText::new(format!(
-                        "Recorded install: {}, blue {:+}, dark {:+}. The panel uses {} at {:+} until you Install.",
-                        rec.variant,
-                        rec.blue,
-                        rec.dark,
-                        variant_label(&self.settings.variant),
-                        universal_brightness(rec.blue, rec.dark)
+                        "Installed now: {} at brightness {:+}. Press Install ARC to switch.",
+                        variant_label(&rec.variant),
+                        installed_v
                     ))
                     .weak(),
                 );
@@ -636,10 +679,7 @@ impl ArcInstallerApp {
     }
 
     fn draw_preview(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Preview").strong());
-            ui.label(RichText::new("imageres.dll.mun - after recolor").weak());
-        });
+        ui.label(RichText::new("Preview").strong());
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, View::Compare, "Compare");
             ui.selectable_value(&mut self.view, View::Before, "Before");
@@ -649,6 +689,8 @@ impl ArcInstallerApp {
             ui.colored_label(danger(), format!("Preview unavailable: {err}"));
             if ui.button("Retry").clicked() {
                 self.preview_key = None;
+                self.preview_failed = None;
+                self.preview_rx = None;
                 self.base = None;
                 self.before_texture = None;
                 self.after_texture = None;
@@ -684,25 +726,6 @@ impl ArcInstallerApp {
                     ))
                     .weak(),
                 );
-            }
-        }
-        if self.view != View::Before {
-            if let Some(tex) = &self.after_texture {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    for size in [48.0f32, 32.0, 16.0] {
-                        ui.vertical(|ui| {
-                            ui.add_sized(
-                                [size, size],
-                                egui::Image::new(tex)
-                                    .max_size(egui::vec2(size, size))
-                                    .maintain_aspect_ratio(true),
-                            );
-                            ui.label(RichText::new(format!("{}", size as i32)).weak());
-                        });
-                    }
-                    ui.label(RichText::new("actual sizes").weak());
-                });
             }
         }
     }
@@ -766,7 +789,7 @@ impl ArcInstallerApp {
                             painter.rect_stroke(
                                 dst,
                                 0.0,
-                                egui::Stroke::new(1.0, Color32::from_rgb(0x5A, 0x5E, 0x66)),
+                                egui::Stroke::new(1.0_f32, Color32::from_rgb(0x5A, 0x5E, 0x66)),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -786,39 +809,9 @@ impl ArcInstallerApp {
 
     fn draw_actions(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(!self.busy, |ui| {
-            ui.label(RichText::new("Installed theme").strong());
-            if crate::install::recorded_settings(&crate::live_paths().0).is_some() {
-                ui.label(
-                    RichText::new(
-                        "Recorded install present: lifecycle acts LIVE after confirmation.",
-                    )
-                    .weak(),
-                );
-            } else {
-                ui.label(
-                    RichText::new(
-                        "Sandbox only: previews run under TEMP/opencode; nothing on the host is modified.",
-                    )
-                    .weak(),
-                );
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Revert").clicked() {
-                    self.pending = Some(ConfirmKind::Revert);
-                }
-                if ui.button("Repair").clicked() {
-                    self.pending = Some(ConfirmKind::Repair);
-                }
-                if ui.button("Uninstall").clicked() {
-                    self.pending = Some(ConfirmKind::Uninstall);
-                }
-                if ui.button("Refresh cache").clicked() {
-                    self.pending = Some(ConfirmKind::Refresh);
-                }
-            });
+            let installed = self.recorded.is_some();
             #[cfg(feature = "live-installer")]
             {
-                ui.add_space(4.0);
                 let install = egui::Button::new(
                     RichText::new("Install ARC")
                         .strong()
@@ -829,32 +822,69 @@ impl ArcInstallerApp {
                     self.pending = Some(ConfirmKind::LiveInstall);
                 }
                 ui.label(
-                    RichText::new("Writes to this PC for real after confirmation.").weak(),
+                    RichText::new(
+                        "Applies the selected theme and updates your icons right away.",
+                    )
+                    .weak(),
                 );
             }
-            ui.add_space(4.0);
-            ui.label(RichText::new("Sandbox preview").strong());
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Build install preview").clicked() {
-                    self.pending = Some(ConfirmKind::Install);
+            if installed {
+                ui.add_space(4.0);
+                if ui.button("Restore original icons").clicked() {
+                    self.pending = Some(ConfirmKind::Uninstall);
                 }
-                if ui.button("Build apply preview").clicked() {
-                    self.pending = Some(ConfirmKind::Apply);
-                }
-            });
+                ui.label(
+                    RichText::new("Returns to stock Windows icons and removes ARC.")
+                        .weak(),
+                );
+            }
+            ui.add_space(6.0);
             let toggle = if self.show_advanced {
-                "Developer -"
+                "Advanced -"
             } else {
-                "Developer +"
+                "Advanced +"
             };
             if ui.button(toggle).clicked() {
                 self.show_advanced = !self.show_advanced;
             }
             if self.show_advanced {
+                ui.label(RichText::new("Diagnostics").strong());
                 ui.horizontal_wrapped(|ui| {
+                    if ui.button("Check status").clicked() {
+                        self.spawn_status(ui.ctx(), "status");
+                    }
+                    if ui.button("Verify").clicked() {
+                        self.spawn_status(ui.ctx(), "verify");
+                    }
+                    if ui.button("Refresh icons").clicked() {
+                        self.pending = Some(ConfirmKind::Refresh);
+                    }
+                });
+                ui.label(RichText::new("Recovery").strong());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Revert").clicked() {
+                        self.pending = Some(ConfirmKind::Revert);
+                    }
+                    if ui.button("Repair").clicked() {
+                        self.pending = Some(ConfirmKind::Repair);
+                    }
+                    if ui.button("Uninstall").clicked() {
+                        self.pending = Some(ConfirmKind::Uninstall);
+                    }
+                });
+                ui.label(RichText::new("Tinkering").strong());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Preview install").clicked() {
+                        self.pending = Some(ConfirmKind::Install);
+                    }
+                    if ui.button("Apply built theme").clicked() {
+                        self.pending = Some(ConfirmKind::Apply);
+                    }
                     if ui.button("Merge only").clicked() {
                         self.pending = Some(ConfirmKind::Merge);
                     }
+                });
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Task on").clicked() {
                         self.pending = Some(ConfirmKind::TaskOn);
                     }
@@ -871,7 +901,7 @@ impl ArcInstallerApp {
 
     fn draw_output(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Output").strong());
+            ui.label(RichText::new("Details").strong());
             let toggle = if self.show_output { "Hide" } else { "Show" };
             if ui.button(toggle).clicked() {
                 self.show_output = !self.show_output;
@@ -903,11 +933,13 @@ impl eframe::App for ArcInstallerApp {
 }
 
 pub fn launch(settings: Settings) -> anyhow::Result<()> {
+    // One fixed default size that fits the whole main view. The window
+    // stays exactly that size until the user resizes it by hand.
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ArcInstaller")
-            .with_inner_size([760.0, 600.0])
-            .with_min_inner_size([640.0, 480.0])
+            .with_inner_size([980.0, 880.0])
+            .with_min_inner_size([760.0, 600.0])
             .with_resizable(true),
         ..Default::default()
     };
@@ -968,16 +1000,29 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_titles_do_not_claim_sandbox() {
+    fn user_facing_text_never_mentions_sandbox() {
         for kind in [
+            ConfirmKind::Install,
             ConfirmKind::Apply,
             ConfirmKind::Revert,
             ConfirmKind::Repair,
             ConfirmKind::Uninstall,
             ConfirmKind::Refresh,
+            ConfirmKind::Merge,
+            ConfirmKind::TaskOn,
+            ConfirmKind::TaskOff,
+            ConfirmKind::RefreshWorker,
         ] {
-            assert!(!kind.title().contains("sandbox"), "{kind:?}");
+            assert!(
+                !kind.title().to_ascii_lowercase().contains("sandbox"),
+                "{kind:?} title"
+            );
+            assert!(
+                !kind.detail().to_ascii_lowercase().contains("sandbox"),
+                "{kind:?} detail"
+            );
         }
+        assert!(!scope_text().to_ascii_lowercase().contains("sandbox"));
         assert_eq!(ConfirmKind::RefreshWorker.action(), "refresh-worker");
     }
 
@@ -985,9 +1030,9 @@ mod tests {
     #[test]
     fn live_install_maps_to_install_action() {
         assert_eq!(ConfirmKind::LiveInstall.action(), "install");
-        assert!(ConfirmKind::LiveInstall.title().contains("LIVE"));
+        assert_eq!(ConfirmKind::LiveInstall.title(), "Install ARC");
         assert!(confirm_scope(ConfirmKind::LiveInstall).contains("LIVE"));
-        assert!(confirm_scope(ConfirmKind::Install).contains("Sandbox"));
+        assert!(confirm_scope(ConfirmKind::Install).contains("Preview only"));
     }
 
     #[test]
@@ -1034,8 +1079,8 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_scope_is_stated() {
-        assert!(scope_text().contains("Sandbox"));
-        assert!(scope_text().contains("no host files"));
+    fn preview_scope_is_stated() {
+        assert!(scope_text().contains("Preview only"));
+        assert!(scope_text().contains("no system files"));
     }
 }
