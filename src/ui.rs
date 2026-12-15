@@ -933,13 +933,14 @@ impl eframe::App for ArcInstallerApp {
 }
 
 pub fn launch(settings: Settings) -> anyhow::Result<()> {
-    // One fixed default size that fits the whole main view. The window
-    // stays exactly that size until the user resizes it by hand.
+    // Compact relaxed default: the old-days small window feel (the
+    // legacy WinForms form was 560 wide). Resizable, so the two-pane
+    // view scrolls at this size and grows by hand when wanted.
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ArcInstaller")
-            .with_inner_size([980.0, 880.0])
-            .with_min_inner_size([760.0, 600.0])
+            .with_inner_size([600.0, 540.0])
+            .with_min_inner_size([500.0, 440.0])
             .with_resizable(true),
         ..Default::default()
     };
