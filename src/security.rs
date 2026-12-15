@@ -837,9 +837,45 @@ fn set_sddl(path: &Path, sddl: &str, is_dir: bool, security_info: u32) -> Result
     result
 }
 
+fn sddl_ace_set(sddl: &str) -> Vec<String> {
+    let mut aces = Vec::new();
+    let mut rest = sddl;
+    while let Some(open) = rest.find('(') {
+        let after = &rest[open..];
+        match after.find(')') {
+            Some(close) => {
+                aces.push(after[..=close].to_owned());
+                rest = &after[close + 1..];
+            }
+            None => break,
+        }
+    }
+    aces.sort();
+    aces
+}
+
+/// OG semantics (Restore-ArcIconsDirAcl): restoring a descriptor through
+/// NtSetSecurityObject rewrites inherited ACEs as explicit ones, so the
+/// SDDL string loses the auto-inherited control flag (D:PAI -> D:P) even
+/// when owner, group, and every ACE are identical. Compare owner/group
+/// exactly and the ACE set as a set; control flags are representation.
+fn sddl_owner_group(sddl: &str) -> &str {
+    match sddl.find("D:") {
+        Some(i) => &sddl[..i],
+        None => sddl,
+    }
+}
+
+fn sddl_semantically_equal(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    sddl_owner_group(a) == sddl_owner_group(b) && sddl_ace_set(a) == sddl_ace_set(b)
+}
+
 fn verify_sddl(path: &Path, expected: &str) -> Result<()> {
     let now = capture_sddl(path)?;
-    if now != expected {
+    if !sddl_semantically_equal(&now, expected) {
         return Err(anyhow!(
             "live refused: security descriptor drifted on '{}': now [{}], baseline [{}]",
             path.display(),
@@ -1203,5 +1239,27 @@ mod tests {
         let base = std::env::current_dir().unwrap();
         let p = lexical_absolute(Path::new("a/../b/./c")).unwrap();
         assert_eq!(p, base.join("b").join("c"));
+    }
+
+    #[test]
+    fn sddl_compare_ignores_control_flag_representation() {
+        // Baseline captured with auto-inherited DACL flag (D:PAI); after a
+        // restore round-trip inherited ACEs are explicit (D:P). Same
+        // owner/group/ACEs must verify equal (OG AceMatch semantics).
+        let baseline = "O:S-1-5-21-1004G:S-1-5-80-1D:PAI(A;;FA;;;S-1-5-80-1)(A;;0x1200a9;;;SY)(A;OICIIO;GXGR;;;BU)";
+        let restored = "O:S-1-5-21-1004G:S-1-5-80-1D:P(A;;FA;;;S-1-5-80-1)(A;;0x1200a9;;;SY)(A;OICIIO;GXGR;;;BU)";
+        assert!(sddl_semantically_equal(restored, baseline));
+        assert!(sddl_semantically_equal(baseline, baseline));
+    }
+
+    #[test]
+    fn sddl_compare_rejects_real_drift() {
+        let baseline = "O:S-1-5-21-1004G:S-1-5-80-1D:PAI(A;;FA;;;S-1-5-80-1)(A;;0x1200a9;;;SY)";
+        let ace_changed = "O:S-1-5-21-1004G:S-1-5-80-1D:P(A;;FA;;;S-1-5-80-1)(A;;0x12019f;;;SY)";
+        let owner_changed = "O:S-1-5-21-2000G:S-1-5-80-1D:P(A;;FA;;;S-1-5-80-1)(A;;0x1200a9;;;SY)";
+        let ace_missing = "O:S-1-5-21-1004G:S-1-5-80-1D:P(A;;FA;;;S-1-5-80-1)";
+        assert!(!sddl_semantically_equal(ace_changed, baseline));
+        assert!(!sddl_semantically_equal(owner_changed, baseline));
+        assert!(!sddl_semantically_equal(ace_missing, baseline));
     }
 }
