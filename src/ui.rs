@@ -8,8 +8,21 @@ use crate::Settings;
 
 const PREVIEW_NAME: &str = "imageres.dll.mun";
 
-#[cfg(test)]
-const VARIANTS: [(&str, &str, bool); 1] = [("arc", "Vanilla ARC", true)];
+const VARIANTS: [(&str, &str, bool); 5] = [
+    ("arc", "Vanilla ARC", true),
+    ("dark-grey", "ARC Dark Grey", false),
+    ("arc-symbolic", "ARC Symbolic", false),
+    ("neutral-brown", "ARC Neutral Brown", false),
+    ("neutral-grey", "ARC Neutral Grey", false),
+];
+
+fn variant_label(id: &str) -> &'static str {
+    VARIANTS
+        .iter()
+        .find(|v| v.0 == id)
+        .map(|v| v.1)
+        .unwrap_or("Vanilla ARC")
+}
 
 fn accent() -> Color32 {
     Color32::from_rgb(0x3E, 0x86, 0xC2)
@@ -42,6 +55,7 @@ enum ConfirmKind {
     Merge,
     TaskOn,
     TaskOff,
+    RefreshWorker,
     #[cfg(feature = "live-installer")]
     LiveInstall,
 }
@@ -58,6 +72,7 @@ impl ConfirmKind {
             Self::Merge => "merge",
             Self::TaskOn => "task-on",
             Self::TaskOff => "task-off",
+            Self::RefreshWorker => "refresh-worker",
             #[cfg(feature = "live-installer")]
             Self::LiveInstall => "install",
         }
@@ -66,14 +81,15 @@ impl ConfirmKind {
     fn title(self) -> &'static str {
         match self {
             Self::Install => "Build install preview (sandbox)",
-            Self::Apply => "Build apply preview (sandbox)",
-            Self::Revert => "Build revert preview (sandbox)",
-            Self::Repair => "Build repair preview (sandbox)",
-            Self::Uninstall => "Build uninstall preview (sandbox)",
-            Self::Refresh => "Build refresh preview (sandbox)",
+            Self::Apply => "Apply",
+            Self::Revert => "Revert",
+            Self::Repair => "Repair",
+            Self::Uninstall => "Uninstall",
+            Self::Refresh => "Refresh cache",
             Self::Merge => "Build merged payload (sandbox)",
             Self::TaskOn => "Build task-on preview (sandbox)",
             Self::TaskOff => "Build task-off preview (sandbox)",
+            Self::RefreshWorker => "Build refresh-worker preview (sandbox)",
             #[cfg(feature = "live-installer")]
             Self::LiveInstall => "Install ARC (LIVE)",
         }
@@ -94,6 +110,7 @@ impl ConfirmKind {
             Self::Merge => "Builds the merged payload under the sandbox install root only.",
             Self::TaskOn => "Rehearses task registration in the sandbox.",
             Self::TaskOff => "Rehearses task removal in the sandbox.",
+            Self::RefreshWorker => "Rehearses the refresh-worker plan in the sandbox.",
             #[cfg(feature = "live-installer")]
             Self::LiveInstall => {
                 "REAL install on this PC: downloads Arc, writes the real theme files,                  and records the install. Sandbox previews change nothing."
@@ -117,10 +134,12 @@ fn universal_brightness(blue: i16, dark: i16) -> i16 {
     }
 }
 
-fn project_vanilla(settings: &Settings) -> Settings {
+fn project_settings(settings: &Settings) -> Settings {
     let v = universal_brightness(settings.blue, settings.dark);
+    let variant = crate::canonical_variant(&settings.variant)
+        .unwrap_or_else(|_| "arc".to_owned());
     Settings {
-        variant: "arc".to_owned(),
+        variant,
         blue: v,
         dark: v,
     }
@@ -203,7 +222,7 @@ impl ArcInstallerApp {
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         cc.egui_ctx.set_style(style);
-        let settings = project_vanilla(&settings);
+        let settings = project_settings(&settings);
         Self {
             settings,
             busy: false,
@@ -388,7 +407,12 @@ impl ArcInstallerApp {
 
         if let Some((_, rgba)) = &self.base {
             let mut adjusted = rgba.clone();
-            crate::color::adjust(&mut adjusted.px, &self.settings);
+            crate::color::adjust_sized(
+                &mut adjusted.px,
+                adjusted.w as usize,
+                adjusted.h as usize,
+                &self.settings,
+            );
             set_texture(&mut self.before_texture, ctx, "arc-before", rgba);
             set_texture(&mut self.after_texture, ctx, "arc-after", &adjusted);
             // Commit the key only after a successful load+texture set, so a
@@ -402,8 +426,12 @@ impl ArcInstallerApp {
             return;
         };
         let summary = format!(
-            "Variant: arc (Vanilla ARC) | Brightness {:+} (blue {:+}, dark {:+})",
-            self.settings.dark, self.settings.blue, self.settings.dark
+            "Variant: {} ({}) | Brightness {:+} (blue {:+}, dark {:+})",
+            self.settings.variant,
+            variant_label(&self.settings.variant),
+            self.settings.dark,
+            self.settings.blue,
+            self.settings.dark
         );
         let recorded = crate::install::recorded_settings(&crate::live_paths().0);
         #[cfg(feature = "live-installer")]
@@ -543,7 +571,19 @@ impl ArcInstallerApp {
 
     fn draw_theme(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Theme").strong());
-        ui.label(RichText::new("\u{2713} Vanilla ARC - the original ARC icons"));
+        for (id, label, featured) in VARIANTS {
+            let selected = self.settings.variant == id;
+            let text = if selected {
+                format!("\u{2713} {label}")
+            } else if featured {
+                format!("{label} (default)")
+            } else {
+                label.to_owned()
+            };
+            if ui.selectable_value(&mut self.settings.variant, id.to_owned(), text).clicked() {
+                self.status = "Ready".to_owned();
+            }
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Brightness").strong());
@@ -568,21 +608,25 @@ impl ArcInstallerApp {
             }
         });
         ui.label(
-            RichText::new("-100 darker \u{00b7} 0 untouched Vanilla ARC \u{00b7} +100 brighter.")
-                .weak(),
+            RichText::new(format!(
+                "-100 darker \u{00b7} 0 untouched {} \u{00b7} +100 brighter.",
+                variant_label(&self.settings.variant)
+            ))
+            .weak(),
         );
         ui.label(RichText::new("Applies to blues and neutrals together.").weak());
         if let Some(rec) = crate::install::recorded_settings(&crate::live_paths().0) {
-            if rec.variant != "arc"
+            if rec.variant != self.settings.variant
                 || rec.blue != self.settings.blue
                 || rec.dark != self.settings.dark
             {
                 ui.label(
                     RichText::new(format!(
-                        "Recorded install: {}, blue {:+}, dark {:+}. The panel uses Vanilla ARC at {:+} until you Install.",
+                        "Recorded install: {}, blue {:+}, dark {:+}. The panel uses {} at {:+} until you Install.",
                         rec.variant,
                         rec.blue,
                         rec.dark,
+                        variant_label(&self.settings.variant),
                         universal_brightness(rec.blue, rec.dark)
                     ))
                     .weak(),
@@ -634,7 +678,8 @@ impl ArcInstallerApp {
             } else {
                 ui.label(
                     RichText::new(format!(
-                        "After shows Vanilla ARC at Brightness {:+}.",
+                        "After shows {} at Brightness {:+}.",
+                        variant_label(&self.settings.variant),
                         self.settings.dark
                     ))
                     .weak(),
@@ -816,6 +861,9 @@ impl ArcInstallerApp {
                     if ui.button("Task off").clicked() {
                         self.pending = Some(ConfirmKind::TaskOff);
                     }
+                    if ui.button("Refresh worker").clicked() {
+                        self.pending = Some(ConfirmKind::RefreshWorker);
+                    }
                 });
             }
         });
@@ -880,10 +928,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn variant_table_has_only_vanilla_arc() {
+    fn variant_table_has_all_five_with_vanilla_default() {
         let ids: Vec<_> = VARIANTS.iter().map(|v| v.0).collect();
-        assert_eq!(ids, vec!["arc"]);
+        assert_eq!(
+            ids,
+            vec!["arc", "dark-grey", "arc-symbolic", "neutral-brown", "neutral-grey"]
+        );
+        assert_eq!(ids, crate::VARIANTS.to_vec());
         assert!(VARIANTS[0].2, "vanilla ARC is the featured preset");
+        assert_eq!(variant_label("arc"), "Vanilla ARC");
+        assert_eq!(variant_label("neutral-grey"), "ARC Neutral Grey");
     }
 
     #[test]
@@ -895,15 +949,36 @@ mod tests {
     }
 
     #[test]
-    fn project_vanilla_forces_arc_and_syncs_axes() {
+    fn project_settings_preserves_variant_and_syncs_axes() {
         let mut settings = Settings::default();
         settings.variant = "dark-grey".to_owned();
         settings.blue = 0;
         settings.dark = -60;
-        let projected = project_vanilla(&settings);
-        assert_eq!(projected.variant, "arc");
+        let projected = project_settings(&settings);
+        assert_eq!(projected.variant, "dark-grey");
         assert_eq!(projected.blue, -60);
         assert_eq!(projected.dark, -60);
+        // Fresh default stays Vanilla ARC.
+        assert_eq!(project_settings(&Settings::default()).variant, "arc");
+        // Legacy alias canonicalizes.
+        let mut legacy = Settings::default();
+        legacy.variant = "symbolic".to_owned();
+        legacy.blue = -20;
+        assert_eq!(project_settings(&legacy).variant, "arc-symbolic");
+    }
+
+    #[test]
+    fn lifecycle_titles_do_not_claim_sandbox() {
+        for kind in [
+            ConfirmKind::Apply,
+            ConfirmKind::Revert,
+            ConfirmKind::Repair,
+            ConfirmKind::Uninstall,
+            ConfirmKind::Refresh,
+        ] {
+            assert!(!kind.title().contains("sandbox"), "{kind:?}");
+        }
+        assert_eq!(ConfirmKind::RefreshWorker.action(), "refresh-worker");
     }
 
     #[cfg(feature = "live-installer")]
@@ -928,6 +1003,7 @@ mod tests {
             "merge",
             "task-on",
             "task-off",
+            "refresh-worker",
             "verify",
         ];
         let kinds = [
@@ -940,6 +1016,7 @@ mod tests {
             ConfirmKind::Merge,
             ConfirmKind::TaskOn,
             ConfirmKind::TaskOff,
+            ConfirmKind::RefreshWorker,
         ];
         for kind in kinds {
             assert!(allowed.contains(&kind.action()), "{}", kind.action());

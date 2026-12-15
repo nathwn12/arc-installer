@@ -11,7 +11,7 @@ fn theme_imageres(variant: &str) -> anyhow::Result<Vec<u8>> {
 fn real_presets_and_controls() -> anyhow::Result<()> {
     // Diff-store design: only 3 variants (9 packs) are embedded; neutral
     // variants need a sidecar pack. Count reflects packs present.
-    assert_eq!(payload::verify()?, 9);
+    assert_eq!(payload::verify()?, 15);
     for variant in VARIANTS {
         let mut s = Settings {
             variant: variant.into(),
@@ -98,6 +98,49 @@ fn isolated_roundtrip() -> anyhow::Result<()> {
 }
 
 #[test]
+fn sandbox_button_actions_run_isolated() -> anyhow::Result<()> {
+    use arc_installer::{live_paths, run};
+    use std::fs;
+    let sandbox = tempfile::tempdir_in(std::env::temp_dir().join("opencode"))?;
+    let state = sandbox.path().join("state");
+    let resources = sandbox.path().join("resources");
+    fs::create_dir(&state)?;
+    fs::create_dir(&resources)?;
+    let (_, system) = live_paths();
+    for name in NAMES {
+        fs::copy(system.join(name), resources.join(name))?;
+        let mut p = resources.join(name).metadata()?.permissions();
+        p.set_readonly(false);
+        fs::set_permissions(resources.join(name), p)?;
+    }
+    let s = Settings {
+        variant: "arc".into(),
+        blue: -60,
+        dark: -60,
+    };
+    // Every GUI sandbox action must reach the real engine and succeed in
+    // isolation (merge builds the stage apply/repair need).
+    for action in [
+        "install",
+        "merge",
+        "apply",
+        "status",
+        "verify",
+        "refresh",
+        "task-on",
+        "task-off",
+        "refresh-worker",
+        "repair",
+    ] {
+        let out = run(action, &s, &state, &resources, false)?;
+        assert!(!out.is_empty(), "{action} produced no output");
+        println!("{action}: {out}");
+    }
+    println!("{}", run("uninstall", &s, &state, &resources, false)?);
+    Ok(())
+}
+
+#[test]
 fn five_canonical_presets_are_loadable() -> anyhow::Result<()> {
     assert_eq!(
         VARIANTS,
@@ -109,7 +152,7 @@ fn five_canonical_presets_are_loadable() -> anyhow::Result<()> {
             "neutral-grey"
         ]
     );
-    assert_eq!(payload::verify()?, 9);
+    assert_eq!(payload::verify()?, 15);
     for variant in payload::EMBEDDED_VARIANTS {
         let preview = merge::preview(&theme_imageres(variant)?)?;
         assert!(
@@ -117,15 +160,12 @@ fn five_canonical_presets_are_loadable() -> anyhow::Result<()> {
             "Empty preview: {variant}"
         );
     }
-    // Neutral variants are sidecar packs by design (10x size budget).
-    for variant in ["neutral-brown", "neutral-grey"] {
-        match theme_imageres(variant) {
-            Ok(theme) => {
-                let preview = merge::preview(&theme)?;
-                assert!(preview.pixels().any(|p| p[3] > 0), "Empty preview: {variant}");
-            }
-            Err(e) => assert!(format!("{e:#}").contains("pack.xz"), "{variant}: {e:#}"),
-        }
+    // Neutrals are embedded too: every variant yields a non-empty preview
+    // with no sidecar beside the exe.
+    assert_eq!(payload::EMBEDDED_VARIANTS, VARIANTS);
+    for variant in VARIANTS {
+        let preview = merge::preview(&theme_imageres(variant)?)?;
+        assert!(preview.pixels().any(|p| p[3] > 0), "Empty preview: {variant}");
     }
     Ok(())
 }
@@ -220,7 +260,7 @@ fn cli_selftest_and_help_expose_canonical_presets() -> anyhow::Result<()> {
     let out = String::from_utf8_lossy(&selftest.stdout);
     // 9 embedded packs (3 variants x 3 names), 3 previews: neutral packs
     // are sidecars and are absent beside the test exe by design.
-    assert!(out.contains("9 verified resources, 3 previews"), "{out}");
+    assert!(out.contains("15 verified resources, 5 previews"), "{out}");
 
     let help = std::process::Command::new(&exe).arg("--help").output()?;
     assert!(help.status.success(), "{help:?}");
@@ -267,3 +307,4 @@ fn recorded_settings_reads_manifest_before_state() -> anyhow::Result<()> {
     assert_eq!(got.dark, -4);
     Ok(())
 }
+

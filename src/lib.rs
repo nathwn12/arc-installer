@@ -191,7 +191,7 @@ pub fn entry() -> Result<()> {
             Some(rec) => {
                 let v = if rec.dark != 0 { rec.dark } else { rec.blue };
                 Settings {
-                    variant: "arc".to_owned(),
+                    variant: rec.variant,
                     blue: v,
                     dark: v,
                 }
@@ -410,7 +410,8 @@ pub fn entry() -> Result<()> {
             let stock = payload::stock_bytes(NAMES[2])?;
             let theme = payload::theme_pe(&s.variant, NAMES[2], &stock)?;
             let mut img = merge::preview(&theme)?;
-            color::adjust(img.as_mut(), &s);
+            let (iw, ih) = (img.w as usize, img.h as usize);
+            color::adjust_sized(img.as_mut(), iw, ih, &s);
             let png = png::encode(img.w, img.h, img.as_raw())?;
             let output = std::fs::File::create_new(out.context("Specify --out")?)?;
             let mut file = std::io::BufWriter::new(output);

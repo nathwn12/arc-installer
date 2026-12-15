@@ -1,8 +1,9 @@
 //! Diff-from-stock LZMA payload store.
 //!
-//! Embedded: assets/payload.xz + assets/payload_index.bin (arc, dark-grey,
-//! arc-symbolic). Neutral variants load from a sidecar pack beside the exe:
-//! ArcInstaller-{variant}.pack.xz = u64le index_len || index || xz blob.
+//! Embedded: assets/payload.xz + assets/payload_index.bin (all five
+//! variants). A sidecar pack beside the exe
+//! (ArcInstaller-{variant}.pack.xz = u64le index_len || index || xz blob)
+//! remains as a fallback for builds without that variant embedded.
 //! Index: magic "ARCX1", u32 count, entries {u8 variant, u8 name, u8 kind,
 //! u32 id, u32 lang, u64 offset, u64 len} into the decompressed concat.
 //! `theme_pe` transplants the overrides onto the caller's stock bytes, so
@@ -15,7 +16,13 @@ use std::sync::OnceLock;
 static EMBEDDED_XZ: &[u8] = include_bytes!("../assets/payload.xz");
 static EMBEDDED_INDEX: &[u8] = include_bytes!("../assets/payload_index.bin");
 
-pub const EMBEDDED_VARIANTS: [&str; 3] = ["arc", "dark-grey", "arc-symbolic"];
+pub const EMBEDDED_VARIANTS: [&str; 5] = [
+    "arc",
+    "dark-grey",
+    "arc-symbolic",
+    "neutral-brown",
+    "neutral-grey",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 struct Entry {
@@ -189,7 +196,10 @@ pub fn verify() -> Result<usize> {
             count += 1;
         }
     }
-    for variant in ["neutral-brown", "neutral-grey"] {
+    for variant in crate::VARIANTS {
+        if EMBEDDED_VARIANTS.contains(&variant) {
+            continue;
+        }
         if sidecar_path(variant).map(|p| p.exists()).unwrap_or(false) {
             for name in crate::NAMES {
                 let stock = stock_bytes(name)?;
@@ -215,11 +225,13 @@ mod tests {
         assert_eq!(overrides("dark-grey", "imageres.dll.mun").unwrap().len() > 0, true);
     }
     #[test]
-    fn missing_variant_error_mentions_sidecar() {
-        // Only assert when no sidecar happens to sit beside the test exe.
-        if sidecar_path("neutral-brown").map(|p| !p.exists()).unwrap_or(true) {
-            let err = overrides("neutral-brown", "imageres.dll.mun").unwrap_err();
-            assert!(format!("{err:#}").contains("pack.xz"), "{err:#}");
+    fn all_five_variants_are_embedded() {
+        assert_eq!(EMBEDDED_VARIANTS, crate::VARIANTS);
+        for v in EMBEDDED_VARIANTS {
+            assert!(
+                !overrides(v, "imageres.dll.mun").unwrap().is_empty(),
+                "{v} has no embedded overrides"
+            );
         }
     }
     #[test]

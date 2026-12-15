@@ -23,6 +23,10 @@ struct Xform {
     dark_active: bool,
     gamma_blue: f32,
     gamma_dark: f32,
+    exp_blue: f32,
+    exp_dark: f32,
+    blue: i16,
+    dark: i16,
 }
 
 fn gamma(v: i16) -> f32 {
@@ -31,6 +35,18 @@ fn gamma(v: i16) -> f32 {
         1.0 - 0.45 * t
     } else {
         1.0 - 0.70 * t
+    }
+}
+
+// Dark-end exposure: below 0 the pow curve fixes white at 255, so highlights
+// barely move. An extra multiplier (1.0 at 0 to 0.25 at -100) crushes the
+// whole range toward near-black.
+fn exposure(v: i16) -> f32 {
+    let t = (v as f32 / 100.0).clamp(-1.0, 1.0);
+    if t < 0.0 {
+        1.0 + 0.75 * t
+    } else {
+        1.0
     }
 }
 
@@ -45,8 +61,8 @@ fn blue_affinity(r: u8, g: u8, b: u8) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn curve(lum: f32, g: f32) -> f32 {
-    255.0 * (lum / 255.0).powf(g)
+fn curve(lum: f32, g: f32, exp: f32) -> f32 {
+    (255.0 * (lum / 255.0).powf(g) * exp).clamp(0.0, 255.0)
 }
 
 impl Xform {
@@ -56,7 +72,17 @@ impl Xform {
             dark_active: s.dark != 0,
             gamma_blue: gamma(s.blue),
             gamma_dark: gamma(s.dark),
+            exp_blue: exposure(s.blue),
+            exp_dark: exposure(s.dark),
+            blue: s.blue,
+            dark: s.dark,
         }
+    }
+
+    fn darkness(&self, r: u8, g: u8, b: u8) -> f32 {
+        let aff = blue_affinity(r, g, b);
+        aff * ((-self.blue as f32 / 100.0).clamp(0.0, 1.0))
+            + (1.0 - aff) * ((-self.dark as f32 / 100.0).clamp(0.0, 1.0))
     }
 
     fn active(&self) -> bool {
@@ -73,12 +99,12 @@ impl Xform {
         }
         let aff = blue_affinity(r, g, b);
         let blue_lum = if self.blue_active {
-            curve(lum, self.gamma_blue)
+            curve(lum, self.gamma_blue, self.exp_blue)
         } else {
             lum
         };
         let dark_lum = if self.dark_active {
-            curve(lum, self.gamma_dark)
+            curve(lum, self.gamma_dark, self.exp_dark)
         } else {
             lum
         };
@@ -99,6 +125,76 @@ impl Xform {
             px[2] = b;
         }
     }
+
+    // Crush, then add an AMOLED halo: originally-transparent pixels at
+    // Chebyshev distance 1 (alpha 56*eff) or 2 (16*eff) from the silhouette
+    // take the mean crushed colour of neighbouring shape pixels. Original
+    // alpha of every non-zero-alpha pixel is preserved exactly; at zero or
+    // positive adjustment eff is 0 and no halo is written.
+    fn rgba_sized(&self, buf: &mut [u8], w: usize, h: usize) {
+        if !self.active() || buf.len() < w * h * 4 {
+            return;
+        }
+        let mut alphas = vec![0u8; w * h];
+        let mut effs = vec![0f32; w * h];
+        for (i, px) in buf.chunks_exact(4).take(w * h).enumerate() {
+            alphas[i] = px[3];
+            effs[i] = self.darkness(px[0], px[1], px[2]);
+        }
+        self.rgba(buf);
+        if effs.iter().all(|e| *e <= 0.0) {
+            return;
+        }
+        let crushed = buf[..w * h * 4].to_vec();
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                if alphas[idx] != 0 {
+                    continue;
+                }
+                let ring = |dist: i32| -> Option<(f32, [f32; 3], usize)> {
+                    let mut eff_max = 0f32;
+                    let mut sum = [0f32; 3];
+                    let mut n = 0usize;
+                    for dy in -dist..=dist {
+                        for dx in -dist..=dist {
+                            if dx.abs() != dist && dy.abs() != dist {
+                                continue;
+                            }
+                            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                            if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                                continue;
+                            }
+                            let ni = ny as usize * w + nx as usize;
+                            if alphas[ni] == 0 {
+                                continue;
+                            }
+                            eff_max = eff_max.max(effs[ni]);
+                            let o = ni * 4;
+                            sum[0] += crushed[o] as f32;
+                            sum[1] += crushed[o + 1] as f32;
+                            sum[2] += crushed[o + 2] as f32;
+                            n += 1;
+                        }
+                    }
+                    (n > 0 && eff_max > 0.0)
+                        .then(|| (eff_max, [sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32], n))
+                };
+                let o = idx * 4;
+                if let Some((eff, mean, _)) = ring(1) {
+                    buf[o] = mean[0].round() as u8;
+                    buf[o + 1] = mean[1].round() as u8;
+                    buf[o + 2] = mean[2].round() as u8;
+                    buf[o + 3] = (56.0 * eff).round().clamp(0.0, 255.0) as u8;
+                } else if let Some((eff, mean, _)) = ring(2) {
+                    buf[o] = mean[0].round() as u8;
+                    buf[o + 1] = mean[1].round() as u8;
+                    buf[o + 2] = mean[2].round() as u8;
+                    buf[o + 3] = (16.0 * eff).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
 }
 
 /// In-place transform of packed RGBA8 (R,G,B,A) pixels. Alpha is never touched.
@@ -106,6 +202,19 @@ pub fn adjust(rgba: &mut [u8], s: &crate::Settings) {
     let xf = Xform::new(s);
     if xf.active() {
         xf.rgba(rgba);
+    }
+}
+
+/// Sized transform: crush plus AMOLED halo on transparent neighbours.
+/// Alpha of originally-opaque pixels is preserved exactly.
+pub fn adjust_sized(rgba: &mut [u8], w: usize, h: usize, s: &crate::Settings) {
+    let xf = Xform::new(s);
+    if xf.active() {
+        if rgba.len() >= w * h * 4 {
+            xf.rgba_sized(rgba, w, h);
+        } else {
+            xf.rgba(rgba);
+        }
     }
 }
 
@@ -219,7 +328,7 @@ fn is_png(b: &[u8]) -> bool {
 fn recolor_png(bytes: &[u8], xf: &Xform) -> Result<Vec<u8>> {
     let (w, h, mut raw) = crate::png::decode(bytes)
         .ok_or_else(|| anyhow!("unsupported PNG icon"))?;
-    xf.rgba(&mut raw);
+    xf.rgba_sized(&mut raw, w as usize, h as usize);
     crate::png::encode(w, h, &raw)
 }
 
@@ -228,16 +337,78 @@ fn recolor_dib(bytes: &[u8], xf: &Xform) -> Result<Vec<u8>> {
     let mut out = bytes.to_vec();
     match plan.kind {
         Kind::Dib32 => {
-            for y in 0..plan.height {
-                for x in 0..plan.width {
-                    let p = plan.pixel_offset + y * plan.stride + x * 4 + 3;
-                    if p >= out.len() {
+            // Build an RGBA view for the sized halo pass. Silhouette is the
+            // alpha byte when any is set, else the AND mask (unmasked =
+            // visible). All-zero-alpha maskless DIBs get crush only.
+            let (w, h) = (plan.width, plan.height);
+            let mut rgba = vec![0u8; w * h * 4];
+            let mut orig_alpha = vec![0u8; w * h];
+            let mut any_alpha = false;
+            for y in 0..h {
+                for x in 0..w {
+                    let p = plan.pixel_offset + y * plan.stride + x * 4;
+                    if p + 3 >= bytes.len() {
                         continue;
                     }
-                    let [r, g, b] = xf.pixel(out[p - 1], out[p - 2], out[p - 3]);
-                    out[p - 3] = b;
-                    out[p - 2] = g;
-                    out[p - 1] = r;
+                    let i = y * w + x;
+                    let a = bytes[p + 3];
+                    orig_alpha[i] = a;
+                    any_alpha |= a != 0;
+                    let synth_a = if a != 0 || plan.mask_offset.is_none() {
+                        a
+                    } else if masked(bytes, plan.mask_offset.unwrap(), plan.mask_stride, x, y) {
+                        0
+                    } else if any_alpha {
+                        a
+                    } else {
+                        255
+                    };
+                    rgba[i * 4] = bytes[p + 2];
+                    rgba[i * 4 + 1] = bytes[p + 1];
+                    rgba[i * 4 + 2] = bytes[p];
+                    rgba[i * 4 + 3] = synth_a;
+                }
+            }
+            // A second pass fixes synthetic alpha when no alpha byte is set
+            // anywhere but a mask exists: unmasked pixels are the shape.
+            if !any_alpha {
+                if let Some(m) = plan.mask_offset {
+                    for y in 0..h {
+                        for x in 0..w {
+                            let i = y * w + x;
+                            rgba[i * 4 + 3] = if masked(bytes, m, plan.mask_stride, x, y) {
+                                0
+                            } else {
+                                255
+                            };
+                        }
+                    }
+                }
+            }
+            let before = rgba.clone();
+            xf.rgba_sized(&mut rgba, w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    let p = plan.pixel_offset + y * plan.stride + x * 4;
+                    if p + 3 >= out.len() {
+                        continue;
+                    }
+                    let is_halo = before[i * 4 + 3] == 0 && rgba[i * 4 + 3] != 0;
+                    out[p] = rgba[i * 4 + 2];
+                    out[p + 1] = rgba[i * 4 + 1];
+                    out[p + 2] = rgba[i * 4];
+                    if is_halo {
+                        out[p + 3] = rgba[i * 4 + 3];
+                        if let Some(m) = plan.mask_offset {
+                            let mi = m + y * plan.mask_stride + (x >> 3);
+                            if mi < out.len() {
+                                out[mi] &= !(1u8 << (7 - (x & 7)));
+                            }
+                        }
+                    } else {
+                        out[p + 3] = orig_alpha[i];
+                    }
                 }
             }
         }
@@ -483,7 +654,119 @@ mod tests {
         assert_ne!(out, png);
         let (_, _, decoded) = crate::png::decode(&out).unwrap();
         let alphas: Vec<u8> = decoded.chunks_exact(4).map(|p| p[3]).collect();
-        assert_eq!(alphas, vec![255, 0, 128, 255]);
+        // Opaque/semi alphas preserved; the transparent blue-ish pixel next
+        // to the shape gains a faint halo at -50 (eff scaled).
+        assert_eq!(alphas[0], 255);
+        assert_eq!(alphas[2], 128);
+        assert_eq!(alphas[3], 255);
+        assert!(alphas[1] < 56, "halo alpha {}", alphas[1]);
+    }
+
+    fn sized_fixture() -> Vec<u8> {
+        // 9x9: centre 3x3 grey 200 opaque at (3..6,3..6), rest transparent.
+        let mut v = vec![0u8; 9 * 9 * 4];
+        for y in 3..6 {
+            for x in 3..6 {
+                let o = (y * 9 + x) * 4;
+                v[o] = 200;
+                v[o + 1] = 200;
+                v[o + 2] = 200;
+                v[o + 3] = 255;
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn glow_at_minus_100() {
+        let mut v = sized_fixture();
+        adjust_sized(&mut v, 9, 9, &set(-100, -100));
+        let a = |x: usize, y: usize| v[(y * 9 + x) * 4 + 3];
+        assert_eq!(a(4, 4), 255);
+        assert_eq!(a(4, 2), 56);
+        assert_eq!(a(4, 1), 16);
+        assert_eq!(a(0, 0), 0);
+        assert!(v[(2 * 9 + 4) * 4] > 0);
+    }
+
+    #[test]
+    fn glow_absent_at_zero_and_positive() {
+        let orig = sized_fixture();
+        let mut v = orig.clone();
+        adjust_sized(&mut v, 9, 9, &set(0, 0));
+        assert_eq!(v, orig);
+        let mut v = sized_fixture();
+        adjust_sized(&mut v, 9, 9, &set(100, 100));
+        for y in 0..9 {
+            for x in 0..9 {
+                let o = (y * 9 + x) * 4;
+                if orig[o + 3] == 0 {
+                    assert_eq!(v[o + 3], 0, "transparent at {x},{y} glowed at +100");
+                } else {
+                    assert_eq!(v[o + 3], 255);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_darkens_monotonically_exact() {
+        let cases: [(i16, [u8; 5]); 2] = [(-100, [1, 3, 9, 20, 42]), (-60, [3, 10, 27, 53, 99])];
+        for (val, want) in cases {
+            for (i, g) in [16u8, 40, 80, 128, 200].iter().enumerate() {
+                let out = changed(&[*g, *g, *g, 255], &set(val, val));
+                assert_eq!(out[0], want[i], "grey {g} at {val}");
+                assert_eq!([out[0], out[1], out[2]], [want[i]; 3]);
+                assert_eq!(out[3], 255);
+            }
+        }
+        let at = |val: i16| changed(&[128, 128, 128, 128], &set(val, val))[0];
+        assert!(at(-100) < at(-60));
+        assert_eq!(at(-60), 53);
+        assert_eq!(at(0), 128);
+        assert_eq!(changed(&[128, 128, 128, 128], &set(-100, -100))[3], 128);
+    }
+
+    #[test]
+    fn recolor_png_glow_ring() {
+        let buf = sized_fixture();
+        let png = crate::png::encode(9, 9, &buf).unwrap();
+        let out = recolor(&png, &set(-100, -100)).unwrap();
+        let (_, _, decoded) = crate::png::decode(&out).unwrap();
+        let a = |x: usize, y: usize| decoded[(y * 9 + x) * 4 + 3];
+        assert_eq!(a(4, 4), 255);
+        assert_eq!(a(4, 2), 56);
+        assert_eq!(a(4, 1), 16);
+        assert_eq!(a(0, 0), 0);
+    }
+
+    #[test]
+    fn recolor_dib32_glow() {
+        let mut b = vec![0u8; 40 + 196 + 28];
+        b[0..4].copy_from_slice(&40u32.to_le_bytes());
+        b[4..8].copy_from_slice(&7i32.to_le_bytes());
+        b[8..12].copy_from_slice(&14i32.to_le_bytes());
+        b[14..16].copy_from_slice(&32u16.to_le_bytes());
+        for y in 2..5 {
+            for x in 2..5 {
+                let o = 40 + (y * 7 + x) * 4;
+                b[o] = 200;
+                b[o + 1] = 200;
+                b[o + 2] = 200;
+                b[o + 3] = 255;
+            }
+        }
+        for i in 236..264 {
+            b[i] = 0xFF;
+        }
+        let out = recolor(&b, &set(-100, -100)).unwrap();
+        let a = |x: usize, y: usize| out[40 + (y * 7 + x) * 4 + 3];
+        assert_eq!(a(3, 3), 255);
+        assert_eq!(a(3, 1), 56);
+        assert_eq!(a(3, 0), 16);
+        assert_eq!(out[236 + 4] & 0b0001_0000, 0);
+        assert_ne!(out[236 + 12] & 0b0001_0000, 0);
+        assert_eq!(recolor(&b, &set(0, 0)).unwrap(), b);
     }
 
     #[test]

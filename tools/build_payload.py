@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 VARIANTS = ["arc", "dark-grey", "arc-symbolic", "neutral-brown", "neutral-grey"]
 NAMES = ["zipfldr.dll.mun", "imagesp1.dll.mun", "imageres.dll.mun"]
-EMBEDDED = {"arc", "dark-grey", "arc-symbolic"}
+EMBEDDED = {"arc", "dark-grey", "arc-symbolic", "neutral-brown", "neutral-grey"}
 RT_ICON, RT_GROUP = 3, 14
 
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -151,14 +151,14 @@ def main():
     (ROOT/"assets/payload.xz").write_bytes(xz)
     print(f"embedded: {len(emb)} overrides, raw concat {len(concat)}, index {len(idx)}, xz {len(xz)}")
     assert lzma.decompress(xz) == concat, "xz roundtrip mismatch"
-    if len(xz) > 1050366:
-        print("GATE FAIL: embedded xz over 1050366", file=sys.stderr); sys.exit(3)
+    if len(xz) > 3500000:
+        print("GATE FAIL: embedded xz over 3500000", file=sys.stderr); sys.exit(3)
     for v in ["neutral-brown","neutral-grey"]:
         items = collect([v]); sidx, sxz, sconcat = build(items)
         out = ROOT/f"assets/pack-{v}.xz"
         out.write_bytes(struct.pack("<Q", len(sidx)) + sidx + sxz)
         assert lzma.decompress(sxz) == sconcat
-        print(f"sidecar {v}: {len(items)} overrides, xz {len(sxz)}, file {out.stat().st_size}")
+        print(f"sidecar-compat {v}: {len(items)} overrides, xz {len(sxz)}, file {out.stat().st_size}")
     print("OK")
 
 if __name__ == "__main__":
