@@ -51,7 +51,7 @@ A Rust toolchain is required to build; that is the only build requirement. The t
 
 Run `ArcInstaller.exe` with no arguments and the window opens:
 
-- **Install ARC** (primary) installs the selected theme, records the install, then refreshes the icon cache and restarts Explorer so the icons change at once. Pick a theme in the list and set the brightness slider (and the Glow slider under it, which adds a halo behind the icons) first; the preview shows the result before anything is written.
+- **Install ARC** (primary) installs the selected theme, records the install, then refreshes the icon cache and restarts Explorer so the icons change at once. Pick a theme in the list and set the one brightness slider first; the preview shows the result before anything is written.
 - **Restore original icons** appears after an install. It puts the stock Windows payloads back and removes ARC.
 - **Advanced** holds the rest: *Check status* and *Verify* (read-only diagnostics), *Refresh icons*, recovery (*Revert*, *Repair*, *Uninstall*), and preview-only tinkering buttons that change nothing on this PC.
 - A failure is never silent: the status line turns red and the first error is shown, so a refusal is never mistaken for success.
@@ -83,7 +83,6 @@ Variant ids for `--variant`; `arc` (Vanilla ARC) is the default:
 | `ACTION` | `install`, `apply`, `merge`, `repair`, `uninstall`, `revert`, `verify`, `status`, `refresh`, `task-on`, `task-off`, or `refresh-worker` (positional, first argument) |
 | `--variant` | Variant id; default `arc` |
 | `--blue`, `--dark` | Brightness adjustment, -100 to 100; the GUI exposes one brightness slider, -100 darker, 0 original, +100 brighter |
-| `--glow` | Halo strength behind icons, 0 (off) to 100 (strongest); default 35, independent of brightness |
 | `--live --confirm` | Required together for any action that writes to this PC; without them an action runs on a copy only |
 
 One recipe — install directly with a brighter arc, then switch back:

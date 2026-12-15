@@ -8,8 +8,6 @@ use crate::Settings;
 
 const PREVIEW_NAME: &str = "imageres.dll.mun";
 
-const GLOW_HELP: &str = "0 off \u{00b7} 100 strongest halo behind icons";
-
 const VARIANTS: [(&str, &str, bool); 5] = [
     ("arc", "Vanilla ARC", true),
     ("dark-grey", "ARC Dark Grey", false),
@@ -158,17 +156,7 @@ fn project_settings(settings: &Settings) -> Settings {
         variant,
         blue: v,
         dark: v,
-        glow: settings.glow.clamp(0, 100),
     }
-}
-
-fn confirm_summary(settings: &Settings) -> String {
-    format!(
-        "Theme: {} · Brightness {:+} · Glow {}",
-        variant_label(&settings.variant),
-        settings.dark,
-        settings.glow
-    )
 }
 
 fn badge_text(recorded: &Option<Settings>) -> String {
@@ -234,10 +222,10 @@ struct ArcInstallerApp {
     base: Option<(String, RgbaImage)>,
     before_texture: Option<TextureHandle>,
     after_texture: Option<TextureHandle>,
-    preview_key: Option<(String, i16, i16, i16)>,
+    preview_key: Option<(String, i16, i16)>,
     preview_error: Option<String>,
-    preview_rx: Option<Receiver<((String, i16, i16, i16), Result<RgbaImage, String>)>>,
-    preview_failed: Option<(String, i16, i16, i16)>,
+    preview_rx: Option<Receiver<((String, i16, i16), Result<RgbaImage, String>)>>,
+    preview_failed: Option<(String, i16, i16)>,
     live_badge: String,
     recorded: Option<Settings>,
     last_was_live: bool,
@@ -424,7 +412,6 @@ impl ArcInstallerApp {
             self.settings.variant.clone(),
             self.settings.blue,
             self.settings.dark,
-            self.settings.glow,
         );
         if self.preview_key.as_ref() == Some(&key) {
             return;
@@ -503,7 +490,11 @@ impl ArcInstallerApp {
         let Some(kind) = self.pending else {
             return;
         };
-        let summary = confirm_summary(&self.settings);
+        let summary = format!(
+            "Theme: {} · Brightness {:+}",
+            variant_label(&self.settings.variant),
+            self.settings.dark
+        );
         #[cfg(feature = "live-installer")]
         let recorded_present = self.recorded.is_some();
         #[cfg(feature = "live-installer")]
@@ -672,37 +663,9 @@ impl ArcInstallerApp {
         ui.label(
             RichText::new("-100 darker \u{00b7} 0 original \u{00b7} +100 brighter.").weak(),
         );
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Glow").strong());
-            ui.add_enabled_ui(self.settings.glow != crate::DEFAULT_GLOW, |ui| {
-                if ui.button("Reset to default").clicked() {
-                    self.settings.glow = crate::DEFAULT_GLOW;
-                    self.status = "Ready".to_owned();
-                }
-            });
-        });
-        ui.horizontal(|ui| {
-            ui.label("Off");
-            let mut g = self.settings.glow;
-            let r = ui.add_enabled(
-                !self.busy,
-                egui::Slider::new(&mut g, 0..=100).show_value(false),
-            );
-            ui.label(format!("{g}"));
-            ui.label("Strongest");
-            if r.changed() {
-                self.settings.glow = g;
-                self.status = "Ready".to_owned();
-            }
-        });
-        ui.label(RichText::new(GLOW_HELP).weak());
         if let Some(rec) = &self.recorded {
             let installed_v = universal_brightness(rec.blue, rec.dark);
-            if rec.variant != self.settings.variant
-                || installed_v != self.settings.dark
-                || rec.glow != self.settings.glow
-            {
+            if rec.variant != self.settings.variant || installed_v != self.settings.dark {
                 ui.label(
                     RichText::new(format!(
                         "Installed now: {} at brightness {:+}. Press Install ARC to switch.",
@@ -747,20 +710,19 @@ impl ArcInstallerApp {
             }
         });
         if self.view == View::Compare {
-            if self.settings.dark == 0 && self.settings.glow == 0 {
+            if self.settings.dark == 0 {
                 ui.label(
                     RichText::new(
-                        "Before and After are identical at Brightness +0 and Glow 0 - drag a slider to see the change.",
+                        "Before and After are identical at Brightness +0 - drag the slider to see the change.",
                     )
                     .weak(),
                 );
             } else {
                 ui.label(
                     RichText::new(format!(
-                        "After shows {} at Brightness {:+} · Glow {}.",
+                        "After shows {} at Brightness {:+}.",
                         variant_label(&self.settings.variant),
-                        self.settings.dark,
-                        self.settings.glow
+                        self.settings.dark
                     ))
                     .weak(),
                 );
@@ -1024,15 +986,12 @@ mod tests {
         settings.variant = "dark-grey".to_owned();
         settings.blue = 0;
         settings.dark = -60;
-        settings.glow = 72;
         let projected = project_settings(&settings);
         assert_eq!(projected.variant, "dark-grey");
         assert_eq!(projected.blue, -60);
         assert_eq!(projected.dark, -60);
-        assert_eq!(projected.glow, 72);
-        // Fresh default stays Vanilla ARC at the default glow.
+        // Fresh default stays Vanilla ARC.
         assert_eq!(project_settings(&Settings::default()).variant, "arc");
-        assert_eq!(project_settings(&Settings::default()).glow, 35);
         // Legacy alias canonicalizes.
         let mut legacy = Settings::default();
         legacy.variant = "symbolic".to_owned();
@@ -1117,23 +1076,6 @@ mod tests {
         assert!(range.contains(&100));
         assert!(!range.contains(&101));
         assert!(!range.contains(&-101));
-    }
-
-    #[test]
-    fn glow_range_help_and_confirm_summary() {
-        let range = 0i16..=100;
-        assert!(range.contains(&0));
-        assert!(range.contains(&35));
-        assert!(range.contains(&100));
-        assert!(!range.contains(&101));
-        assert!(!range.contains(&-1));
-        assert_eq!(GLOW_HELP, "0 off \u{00b7} 100 strongest halo behind icons");
-        let mut s = Settings::default();
-        s.dark = -20;
-        s.glow = 62;
-        let text = confirm_summary(&s);
-        assert!(text.contains("Brightness -20"), "{text}");
-        assert!(text.contains("Glow 62"), "{text}");
     }
 
     #[test]

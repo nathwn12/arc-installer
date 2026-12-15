@@ -45,14 +45,13 @@ fn build_seq() -> String {
 /// Foreign, legacy or invalid state is treated as "nothing recorded".
 pub fn recorded_settings(root: &Path) -> Option<crate::Settings> {
     if let Some(state) = load_state(root).ok().flatten() {
-        let (blue, dark, glow) = load_installed(root)
-            .map(|m| (m.blue, m.dark, m.glow))
-            .unwrap_or((state.blue, state.dark, state.glow));
+        let (blue, dark) = load_installed(root)
+            .map(|m| (m.blue, m.dark))
+            .unwrap_or((state.blue, state.dark));
         return crate::Settings {
             variant: state.variant,
             blue,
             dark,
-            glow,
         }
         .canonical()
         .ok();
@@ -63,7 +62,6 @@ pub fn recorded_settings(root: &Path) -> Option<crate::Settings> {
         variant: inst.variant,
         blue: inst.blue,
         dark: inst.dark,
-        glow: inst.glow,
     }
     .canonical()
     .ok()
@@ -113,8 +111,6 @@ struct InstalledManifest {
     blue: i16,
     #[serde(default)]
     dark: i16,
-    #[serde(default = "crate::default_glow")]
-    glow: i16,
     #[serde(default)]
     files: Vec<InstalledEntry>,
 }
@@ -139,8 +135,6 @@ struct State {
     blue: i16,
     #[serde(default)]
     dark: i16,
-    #[serde(default = "crate::default_glow")]
-    glow: i16,
     #[serde(default)]
     files: Vec<StateEntry>,
     #[serde(default)]
@@ -510,7 +504,6 @@ fn load_installed(root: &Path) -> Result<InstalledManifest> {
             variant,
             blue: 0,
             dark: 0,
-            glow: crate::DEFAULT_GLOW,
             files: leg
                 .files
                 .into_iter()
@@ -565,7 +558,6 @@ fn load_state(root: &Path) -> Result<Option<State>> {
             variant: legacy_variant(root),
             blue: 0,
             dark: 0,
-            glow: crate::DEFAULT_GLOW,
             files: leg
                 .files
                 .into_iter()
@@ -1064,8 +1056,8 @@ fn build_stage(root: &Path, s: &crate::Settings) -> Result<String> {
     fs::create_dir_all(&stage_dir)?;
     let mut files = Vec::new();
     let mut lines = vec![format!(
-        "ARC-INSTALLER-MERGE: variant={} blue={} dark={} glow={} (staged separately)",
-        s.variant, s.blue, s.dark, s.glow
+        "ARC-INSTALLER-MERGE: variant={} blue={} dark={} (staged separately)",
+        s.variant, s.blue, s.dark
     )];
     for e in &orig.files {
         if !is_hex64(&e.sha256) {
@@ -1113,7 +1105,6 @@ fn build_stage(root: &Path, s: &crate::Settings) -> Result<String> {
         variant: s.variant.clone(),
         blue: s.blue,
         dark: s.dark,
-        glow: s.glow,
         files,
     };
     write_json(&manifest_path, &manifest)?;
@@ -1158,10 +1149,10 @@ fn write_state(
     files: Vec<StateEntry>,
     error: &str,
 ) -> Result<()> {
-    let (blue, dark, glow) = load_installed(root)
+    let (blue, dark) = load_installed(root)
         .ok()
-        .map(|m| (m.blue, m.dark, m.glow))
-        .unwrap_or((0, 0, crate::DEFAULT_GLOW));
+        .map(|m| (m.blue, m.dark))
+        .unwrap_or((0, 0));
     let st = State {
         engine: ENGINE.to_string(),
         version: VERSION,
@@ -1169,7 +1160,6 @@ fn write_state(
         variant: variant.to_string(),
         blue,
         dark,
-        glow,
         files,
         error: error.to_string(),
     };
@@ -1648,10 +1638,8 @@ fn action_install(root: &Path, system: &Path, s: &crate::Settings, live: bool) -
             .unwrap_or_default();
         let mut orig = load_orig(&root)?;
         let old_inst = load_installed(&root)?;
-        let mut need_restore = recorded_variant != s.variant
-            || old_inst.blue != s.blue
-            || old_inst.dark != s.dark
-            || old_inst.glow != s.glow;
+        let mut need_restore =
+            recorded_variant != s.variant || old_inst.blue != s.blue || old_inst.dark != s.dark;
         // Classify and restore while the OLD manifest is still authoritative:
         // it is the only record of the merged hashes currently on disk.
         for idx in 0..orig.files.len() {
@@ -1943,7 +1931,6 @@ mod tests {
             variant: "dark-grey".to_string(),
             blue: 0,
             dark: 0,
-            glow: 0,
         };
         let mut orig_files = Vec::new();
         let mut inst_files = Vec::new();
@@ -1994,7 +1981,6 @@ mod tests {
                 variant: settings.variant.clone(),
                 blue: settings.blue,
                 dark: settings.dark,
-                glow: settings.glow,
                 files: inst_files.clone(),
             },
         )
@@ -2015,7 +2001,6 @@ mod tests {
                 variant: settings.variant.clone(),
                 blue: settings.blue,
                 dark: settings.dark,
-                glow: settings.glow,
                 files: state_files,
                 error: String::new(),
             },
@@ -2283,112 +2268,15 @@ mod tests {
         let (sb, mut s) = seed();
         s.blue = 17;
         s.dark = -23;
-        s.glow = 62;
         build_stage(&sb.root, &s).unwrap();
         let inst = load_installed(&sb.root).unwrap();
         assert_eq!(inst.blue, 17);
         assert_eq!(inst.dark, -23);
-        assert_eq!(inst.glow, 62);
-        assert_eq!(recorded_settings(&sb.root).unwrap().glow, 62);
         for f in &inst.files {
             let p = safe_child(&sb.root, &f.stage).unwrap();
             assert_eq!(sha256_file(&p).unwrap(), f.merged_sha256);
         }
         sb.cleanup();
-    }
-
-    fn manifest_files() -> Vec<serde_json::Value> {
-        crate::NAMES
-            .iter()
-            .map(|name| {
-                serde_json::json!({
-                    "name": name,
-                    "stage": format!("stage/{name}"),
-                    "originalSha256": "0".repeat(64),
-                    "mergedSha256": "0".repeat(64),
-                    "mergedSize": 1
-                })
-            })
-            .collect()
-    }
-
-    #[test]
-    fn legacy_state_and_manifest_default_glow() {
-        let sb = Sandbox::new();
-        fs::write(
-            sb.root.join(STATE),
-            r#"{"engine":"rust","version":1,"mode":"installed","variant":"arc","blue":5,"dark":-7,"files":[],"error":""}"#,
-        )
-        .unwrap();
-        fs::write(
-            sb.root.join(INSTALLED),
-            serde_json::json!({
-                "engine": "rust",
-                "version": 1,
-                "variant": "arc",
-                "blue": 5,
-                "dark": -7,
-                "files": manifest_files()
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let got = recorded_settings(&sb.root).expect("legacy glow defaults");
-        assert_eq!(got.glow, crate::DEFAULT_GLOW);
-        assert_eq!((got.blue, got.dark), (5, -7));
-        // Merge-only legacy manifest (no state.json) also defaults.
-        let sb2 = Sandbox::new();
-        fs::write(
-            sb2.root.join(INSTALLED),
-            serde_json::json!({
-                "engine": "rust",
-                "version": 1,
-                "variant": "dark-grey",
-                "blue": 1,
-                "dark": 2,
-                "files": manifest_files()
-            })
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(recorded_settings(&sb2.root).unwrap().glow, 35);
-        sb.cleanup();
-        sb2.cleanup();
-    }
-
-    #[test]
-    fn recorded_settings_prefers_manifest_glow() {
-        let sb = Sandbox::new();
-        fs::write(
-            sb.root.join(STATE),
-            r#"{"engine":"rust","version":1,"mode":"installed","variant":"arc","blue":0,"dark":0,"glow":11,"files":[],"error":""}"#,
-        )
-        .unwrap();
-        fs::write(
-            sb.root.join(INSTALLED),
-            serde_json::json!({
-                "engine": "rust",
-                "version": 1,
-                "variant": "arc",
-                "blue": 0,
-                "dark": 0,
-                "glow": 62,
-                "files": manifest_files()
-            })
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(recorded_settings(&sb.root).unwrap().glow, 62);
-        // State-only fallback when no manifest exists.
-        let sb2 = Sandbox::new();
-        fs::write(
-            sb2.root.join(STATE),
-            r#"{"engine":"rust","version":1,"mode":"installed","variant":"arc","blue":0,"dark":0,"glow":44,"files":[],"error":""}"#,
-        )
-        .unwrap();
-        assert_eq!(recorded_settings(&sb2.root).unwrap().glow, 44);
-        sb.cleanup();
-        sb2.cleanup();
     }
 
     #[test]
