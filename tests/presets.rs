@@ -117,6 +117,7 @@ fn sandbox_button_actions_run_isolated() -> anyhow::Result<()> {
         variant: "arc".into(),
         blue: -60,
         dark: -60,
+        glow: 35,
     };
     // Every GUI sandbox action must reach the real engine and succeed in
     // isolation (merge builds the stage apply/repair need).
@@ -188,7 +189,8 @@ fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
         Settings {
             variant: "arc".into(),
             blue: 0,
-            dark: 0
+            dark: 0,
+            glow: 35
         }
     );
 
@@ -197,6 +199,7 @@ fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
         variant: "arc-symbolic".into(),
         blue: 24,
         dark: -13,
+        glow: 20,
     };
     assert_eq!(
         resolve_settings(&Options::default(), Some(&recorded))?,
@@ -208,17 +211,24 @@ fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
         variant: Some("symbolic".into()),
         blue: Some(7),
         dark: None,
+        glow: Some(80),
     };
     let mixed = resolve_settings(&explicit, Some(&recorded))?;
     assert_eq!(mixed.variant, "arc-symbolic");
     assert_eq!(mixed.blue, 7);
     assert_eq!(mixed.dark, -13);
+    assert_eq!(mixed.glow, 80);
 
     let bad = Options {
         blue: Some(101),
         ..Default::default()
     };
     assert!(resolve_settings(&bad, None).is_err());
+    let bad_glow = Options {
+        glow: Some(101),
+        ..Default::default()
+    };
+    assert!(resolve_settings(&bad_glow, None).is_err());
     Ok(())
 }
 
@@ -237,6 +247,7 @@ fn recorded_settings_reads_rust_sandbox_state() -> anyhow::Result<()> {
             "variant": "symbolic",
             "blue": 11,
             "dark": -9,
+            "glow": 48,
             "files": [],
             "error": ""
         })
@@ -246,6 +257,24 @@ fn recorded_settings_reads_rust_sandbox_state() -> anyhow::Result<()> {
     assert_eq!(got.variant, "arc-symbolic");
     assert_eq!(got.blue, 11);
     assert_eq!(got.dark, -9);
+    assert_eq!(got.glow, 48);
+    // Legacy state without glow parses with the default.
+    let legacy_dir = tempfile::tempdir_in(&base)?;
+    std::fs::write(
+        legacy_dir.path().join("state.json"),
+        json!({
+            "engine": "rust",
+            "version": 1,
+            "mode": "installed",
+            "variant": "arc",
+            "blue": 1,
+            "dark": 2,
+            "files": [],
+            "error": ""
+        })
+        .to_string(),
+    )?;
+    assert_eq!(recorded_settings(legacy_dir.path()).unwrap().glow, 35);
     assert!(recorded_settings(dir.path().parent().unwrap()).is_none());
     Ok(())
 }
@@ -266,6 +295,7 @@ fn cli_selftest_and_help_expose_canonical_presets() -> anyhow::Result<()> {
     assert!(help.status.success(), "{help:?}");
     let text = String::from_utf8_lossy(&help.stdout);
     assert!(text.contains("arc-symbolic"), "{text}");
+    assert!(text.contains("[--glow N]"), "{text}");
     assert!(text.contains("fresh default is arc (Vanilla ARC)"), "{text}");
     assert!(text.contains("menu"), "{text}");
     Ok(())
@@ -297,6 +327,7 @@ fn recorded_settings_reads_manifest_before_state() -> anyhow::Result<()> {
             "variant": "symbolic",
             "blue": 3,
             "dark": -4,
+            "glow": 73,
             "files": files
         })
         .to_string(),
@@ -305,6 +336,7 @@ fn recorded_settings_reads_manifest_before_state() -> anyhow::Result<()> {
     assert_eq!(got.variant, "arc-symbolic");
     assert_eq!(got.blue, 3);
     assert_eq!(got.dark, -4);
+    assert_eq!(got.glow, 73);
     Ok(())
 }
 

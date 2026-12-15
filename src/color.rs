@@ -11,6 +11,10 @@
 //!             are left alone while neutral/dark greys are darkened/lightened.
 //! Both curves scale luminance only, preserving hue, saturation and alpha.
 //! With no adjustment the bytes are returned exactly unchanged.
+//!
+//! Halo strength is independent of brightness: `glow` (0..=100) scales the
+//! halo alphas directly, so brightness 0 with glow on still halos, and
+//! glow 0 never halos at any brightness.
 
 use anyhow::{anyhow, Result};
 
@@ -25,8 +29,7 @@ struct Xform {
     gamma_dark: f32,
     exp_blue: f32,
     exp_dark: f32,
-    blue: i16,
-    dark: i16,
+    glow_scale: f32,
 }
 
 fn gamma(v: i16) -> f32 {
@@ -74,23 +77,20 @@ impl Xform {
             gamma_dark: gamma(s.dark),
             exp_blue: exposure(s.blue),
             exp_dark: exposure(s.dark),
-            blue: s.blue,
-            dark: s.dark,
+            glow_scale: s.glow.clamp(0, 100) as f32 / 100.0,
         }
     }
 
-    fn darkness(&self, r: u8, g: u8, b: u8) -> f32 {
-        let aff = blue_affinity(r, g, b);
-        aff * ((-self.blue as f32 / 100.0).clamp(0.0, 1.0))
-            + (1.0 - aff) * ((-self.dark as f32 / 100.0).clamp(0.0, 1.0))
-    }
-
-    fn active(&self) -> bool {
+    fn brightness_active(&self) -> bool {
         self.blue_active || self.dark_active
     }
 
+    fn active(&self) -> bool {
+        self.brightness_active() || self.glow_scale > 0.0
+    }
+
     fn pixel(&self, r: u8, g: u8, b: u8) -> [u8; 3] {
-        if !self.active() {
+        if !self.brightness_active() {
             return [r, g, b];
         }
         let lum = WR * r as f32 + WG * g as f32 + WB * b as f32;
@@ -127,22 +127,21 @@ impl Xform {
     }
 
     // Crush, then add an AMOLED halo: originally-transparent pixels at
-    // Chebyshev distance 1 (alpha 56*eff) or 2 (16*eff) from the silhouette
-    // take the mean crushed colour of neighbouring shape pixels. Original
-    // alpha of every non-zero-alpha pixel is preserved exactly; at zero or
-    // positive adjustment eff is 0 and no halo is written.
+    // Chebyshev distance 1 (alpha 56*glow_scale) or 2 (16*glow_scale) from
+    // the silhouette take the mean crushed colour of neighbouring shape
+    // pixels. Halo strength depends only on glow, never on the brightness
+    // sign or magnitude. Original alpha of every non-zero-alpha pixel is
+    // preserved exactly; glow 0 writes no halo.
     fn rgba_sized(&self, buf: &mut [u8], w: usize, h: usize) {
-        if !self.active() || buf.len() < w * h * 4 {
+        if buf.len() < w * h * 4 {
             return;
         }
         let mut alphas = vec![0u8; w * h];
-        let mut effs = vec![0f32; w * h];
         for (i, px) in buf.chunks_exact(4).take(w * h).enumerate() {
             alphas[i] = px[3];
-            effs[i] = self.darkness(px[0], px[1], px[2]);
         }
         self.rgba(buf);
-        if effs.iter().all(|e| *e <= 0.0) {
+        if self.glow_scale <= 0.0 {
             return;
         }
         let crushed = buf[..w * h * 4].to_vec();
@@ -152,8 +151,7 @@ impl Xform {
                 if alphas[idx] != 0 {
                     continue;
                 }
-                let ring = |dist: i32| -> Option<(f32, [f32; 3], usize)> {
-                    let mut eff_max = 0f32;
+                let ring = |dist: i32| -> Option<[f32; 3]> {
                     let mut sum = [0f32; 3];
                     let mut n = 0usize;
                     for dy in -dist..=dist {
@@ -169,7 +167,6 @@ impl Xform {
                             if alphas[ni] == 0 {
                                 continue;
                             }
-                            eff_max = eff_max.max(effs[ni]);
                             let o = ni * 4;
                             sum[0] += crushed[o] as f32;
                             sum[1] += crushed[o + 1] as f32;
@@ -177,30 +174,31 @@ impl Xform {
                             n += 1;
                         }
                     }
-                    (n > 0 && eff_max > 0.0)
-                        .then(|| (eff_max, [sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32], n))
+                    (n > 0).then(|| [sum[0] / n as f32, sum[1] / n as f32, sum[2] / n as f32])
                 };
                 let o = idx * 4;
-                if let Some((eff, mean, _)) = ring(1) {
+                if let Some(mean) = ring(1) {
                     buf[o] = mean[0].round() as u8;
                     buf[o + 1] = mean[1].round() as u8;
                     buf[o + 2] = mean[2].round() as u8;
-                    buf[o + 3] = (56.0 * eff).round().clamp(0.0, 255.0) as u8;
-                } else if let Some((eff, mean, _)) = ring(2) {
+                    buf[o + 3] = (56.0 * self.glow_scale).round().clamp(0.0, 255.0) as u8;
+                } else if let Some(mean) = ring(2) {
                     buf[o] = mean[0].round() as u8;
                     buf[o + 1] = mean[1].round() as u8;
                     buf[o + 2] = mean[2].round() as u8;
-                    buf[o + 3] = (16.0 * eff).round().clamp(0.0, 255.0) as u8;
+                    buf[o + 3] = (16.0 * self.glow_scale).round().clamp(0.0, 255.0) as u8;
                 }
             }
         }
     }
 }
 
-/// In-place transform of packed RGBA8 (R,G,B,A) pixels. Alpha is never touched.
+/// In-place transform of packed RGBA8 (R,G,B,A) pixels. Alpha is never
+/// touched. Glow alone is the identity here: the unsized form has no
+/// neighbour geometry to halo.
 pub fn adjust(rgba: &mut [u8], s: &crate::Settings) {
     let xf = Xform::new(s);
-    if xf.active() {
+    if xf.brightness_active() {
         xf.rgba(rgba);
     }
 }
@@ -447,7 +445,8 @@ fn recolor_dib(bytes: &[u8], xf: &Xform) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Recolor one RT_ICON resource blob (PNG or DIB). Zero adjustment is exact.
+/// Recolor one RT_ICON resource blob (PNG or DIB). Zero brightness with
+/// glow 0 is exact; glow alone still halos the sized formats (PNG, DIB32).
 pub fn recolor(bytes: &[u8], s: &crate::Settings) -> Result<Vec<u8>> {
     let xf = Xform::new(s);
     if !xf.active() {
@@ -468,9 +467,14 @@ mod tests {
     const GREY: [u8; 4] = [128, 128, 128, 255];
 
     fn set(blue: i16, dark: i16) -> crate::Settings {
+        set_glow(blue, dark, 0)
+    }
+
+    fn set_glow(blue: i16, dark: i16, glow: i16) -> crate::Settings {
         crate::Settings {
             blue,
             dark,
+            glow,
             ..Default::default()
         }
     }
@@ -650,16 +654,16 @@ mod tests {
         ];
         let png = crate::png::encode(2, 2, &buf).unwrap();
         assert_eq!(recolor(&png, &set(0, 0)).unwrap(), png);
-        let out = recolor(&png, &set(-50, 0)).unwrap();
+        let out = recolor(&png, &set_glow(-50, 0, 35)).unwrap();
         assert_ne!(out, png);
         let (_, _, decoded) = crate::png::decode(&out).unwrap();
         let alphas: Vec<u8> = decoded.chunks_exact(4).map(|p| p[3]).collect();
-        // Opaque/semi alphas preserved; the transparent blue-ish pixel next
-        // to the shape gains a faint halo at -50 (eff scaled).
+        // Opaque/semi alphas preserved; the transparent pixel next to the
+        // shape gains a halo scaled by glow (56 * 35/100 = 20).
         assert_eq!(alphas[0], 255);
         assert_eq!(alphas[2], 128);
         assert_eq!(alphas[3], 255);
-        assert!(alphas[1] < 56, "halo alpha {}", alphas[1]);
+        assert_eq!(alphas[1], 20, "halo alpha {}", alphas[1]);
     }
 
     fn sized_fixture() -> Vec<u8> {
@@ -679,8 +683,9 @@ mod tests {
 
     #[test]
     fn glow_at_minus_100() {
+        // Full glow (100) preserves the original 56/16 ring alphas.
         let mut v = sized_fixture();
-        adjust_sized(&mut v, 9, 9, &set(-100, -100));
+        adjust_sized(&mut v, 9, 9, &set_glow(-100, -100, 100));
         let a = |x: usize, y: usize| v[(y * 9 + x) * 4 + 3];
         assert_eq!(a(4, 4), 255);
         assert_eq!(a(4, 2), 56);
@@ -690,23 +695,66 @@ mod tests {
     }
 
     #[test]
-    fn glow_absent_at_zero_and_positive() {
-        let orig = sized_fixture();
-        let mut v = orig.clone();
-        adjust_sized(&mut v, 9, 9, &set(0, 0));
-        assert_eq!(v, orig);
-        let mut v = sized_fixture();
-        adjust_sized(&mut v, 9, 9, &set(100, 100));
-        for y in 0..9 {
-            for x in 0..9 {
-                let o = (y * 9 + x) * 4;
-                if orig[o + 3] == 0 {
-                    assert_eq!(v[o + 3], 0, "transparent at {x},{y} glowed at +100");
-                } else {
-                    assert_eq!(v[o + 3], 255);
+    fn glow_off_writes_no_halo_at_any_brightness() {
+        for (blue, dark) in [(-100, -100), (0, 0), (100, 100)] {
+            let orig = sized_fixture();
+            let mut v = orig.clone();
+            adjust_sized(&mut v, 9, 9, &set_glow(blue, dark, 0));
+            for y in 0..9 {
+                for x in 0..9 {
+                    let o = (y * 9 + x) * 4;
+                    assert_eq!(
+                        v[o + 3], orig[o + 3],
+                        "alpha at {x},{y} glow 0 blue {blue} dark {dark}"
+                    );
                 }
             }
         }
+        // Opaque pixels still darken with glow off.
+        let mut v = sized_fixture();
+        adjust_sized(&mut v, 9, 9, &set_glow(-100, -100, 0));
+        assert!(v[(4 * 9 + 4) * 4] < 200);
+    }
+
+    #[test]
+    fn glow_on_halos_at_zero_and_positive_brightness() {
+        for (blue, dark) in [(0, 0), (100, 100)] {
+            let mut v = sized_fixture();
+            adjust_sized(&mut v, 9, 9, &set_glow(blue, dark, 100));
+            let a = |x: usize, y: usize| v[(y * 9 + x) * 4 + 3];
+            assert_eq!(a(4, 4), 255);
+            assert_eq!(a(4, 2), 56, "blue {blue} dark {dark} ring 1");
+            assert_eq!(a(4, 1), 16, "blue {blue} dark {dark} ring 2");
+            assert_eq!(a(0, 0), 0);
+        }
+    }
+
+    #[test]
+    fn glow_scales_monotonically() {
+        let mut prev1 = 0u8;
+        let mut prev2 = 0u8;
+        for (glow, want1, want2) in [
+            (0i16, 0u8, 0u8),
+            (25, 14, 4),
+            (50, 28, 8),
+            (75, 42, 12),
+            (100, 56, 16),
+        ] {
+            // Brightness 0 throughout: halo strength is glow-only.
+            let mut v = sized_fixture();
+            adjust_sized(&mut v, 9, 9, &set_glow(0, 0, glow));
+            let a1 = v[(2 * 9 + 4) * 4 + 3];
+            let a2 = v[(1 * 9 + 4) * 4 + 3];
+            assert_eq!(a1, want1, "glow {glow} ring 1");
+            assert_eq!(a2, want2, "glow {glow} ring 2");
+            assert!(a1 >= prev1 && a2 >= prev2, "glow {glow} not monotonic");
+            prev1 = a1;
+            prev2 = a2;
+        }
+        // The default glow (35) scales the inner ring to 20.
+        let mut v = sized_fixture();
+        adjust_sized(&mut v, 9, 9, &crate::Settings::default());
+        assert_eq!(v[(2 * 9 + 4) * 4 + 3], 20);
     }
 
     #[test]
@@ -731,13 +779,24 @@ mod tests {
     fn recolor_png_glow_ring() {
         let buf = sized_fixture();
         let png = crate::png::encode(9, 9, &buf).unwrap();
-        let out = recolor(&png, &set(-100, -100)).unwrap();
+        let out = recolor(&png, &set_glow(-100, -100, 100)).unwrap();
         let (_, _, decoded) = crate::png::decode(&out).unwrap();
         let a = |x: usize, y: usize| decoded[(y * 9 + x) * 4 + 3];
         assert_eq!(a(4, 4), 255);
         assert_eq!(a(4, 2), 56);
         assert_eq!(a(4, 1), 16);
         assert_eq!(a(0, 0), 0);
+    }
+
+    #[test]
+    fn recolor_halos_png_at_zero_brightness_when_glow_on() {
+        let png = crate::png::encode(9, 9, &sized_fixture()).unwrap();
+        let out = recolor(&png, &set_glow(0, 0, 100)).unwrap();
+        let (_, _, decoded) = crate::png::decode(&out).unwrap();
+        assert_eq!(decoded[(2 * 9 + 4) * 4 + 3], 56);
+        assert_eq!(decoded[(1 * 9 + 4) * 4 + 3], 16);
+        // Centre colour is untouched at brightness 0.
+        assert_eq!(decoded[(4 * 9 + 4) * 4], 200);
     }
 
     #[test]
@@ -759,7 +818,7 @@ mod tests {
         for i in 236..264 {
             b[i] = 0xFF;
         }
-        let out = recolor(&b, &set(-100, -100)).unwrap();
+        let out = recolor(&b, &set_glow(-100, -100, 100)).unwrap();
         let a = |x: usize, y: usize| out[40 + (y * 7 + x) * 4 + 3];
         assert_eq!(a(3, 3), 255);
         assert_eq!(a(3, 1), 56);

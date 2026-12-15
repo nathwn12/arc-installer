@@ -19,6 +19,14 @@ pub const VARIANTS: [&str; 5] = [
     "neutral-grey",
 ];
 
+/// Default halo strength (0..=100) applied when a settings record predates
+/// the independent glow control.
+pub(crate) const DEFAULT_GLOW: i16 = 35;
+
+pub(crate) fn default_glow() -> i16 {
+    DEFAULT_GLOW
+}
+
 /// Canonical preset ids. `symbolic` is a legacy alias for `arc-symbolic`.
 pub fn canonical_variant(variant: &str) -> Result<String> {
     let lowered = variant.trim().to_ascii_lowercase();
@@ -39,6 +47,7 @@ pub struct Options {
     pub variant: Option<String>,
     pub blue: Option<i16>,
     pub dark: Option<i16>,
+    pub glow: Option<i16>,
 }
 
 /// Explicit options win over recorded sandbox settings; a fresh run is
@@ -61,6 +70,9 @@ pub fn resolve_settings(options: &Options, recorded: Option<&Settings>) -> Resul
     if let Some(d) = options.dark {
         s.dark = d;
     }
+    if let Some(g) = options.glow {
+        s.glow = g;
+    }
     s.validate()?;
     Ok(s)
 }
@@ -69,6 +81,10 @@ pub struct Settings {
     pub variant: String,
     pub blue: i16,
     pub dark: i16,
+    /// Independent halo strength, 0 (off) to 100 (strongest). Records
+    /// written before this control existed parse with the default.
+    #[serde(default = "crate::default_glow")]
+    pub glow: i16,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -76,6 +92,7 @@ impl Default for Settings {
             variant: "arc".into(),
             blue: 0,
             dark: 0,
+            glow: DEFAULT_GLOW,
         }
     }
 }
@@ -95,6 +112,7 @@ impl Settings {
                 .all(|x| (-100..=100).contains(x)),
             "Use -100 to 100"
         );
+        ensure!((0..=100).contains(&self.glow), "Use 0 to 100 for glow");
         Ok(())
     }
 }
@@ -214,6 +232,7 @@ pub fn entry() -> Result<()> {
                     variant: rec.variant,
                     blue: v,
                     dark: v,
+                    glow: rec.glow,
                 }
             }
             None => Settings::default(),
@@ -253,6 +272,11 @@ pub fn entry() -> Result<()> {
                 }
                 "--dark" => {
                     options.dark = Some(v.parse()?);
+                    i += 1;
+                    continue;
+                }
+                "--glow" => {
+                    options.glow = Some(v.parse()?);
                     i += 1;
                     continue;
                 }
@@ -315,6 +339,11 @@ pub fn entry() -> Result<()> {
             "--dark" => {
                 let value = rest.get(i + 1).context("Missing option value")?;
                 options.dark = Some(value.parse()?);
+                i += 2;
+            }
+            "--glow" => {
+                let value = rest.get(i + 1).context("Missing option value")?;
+                options.glow = Some(value.parse()?);
                 i += 2;
             }
             "--sandbox" => {
@@ -418,7 +447,7 @@ pub fn entry() -> Result<()> {
         "--help" => {
             println!(concat!(
                 "ArcInstaller [--selftest | --help | menu | preview --out FILE.png | ACTION --sandbox DIR]\n",
-                "  [--variant arc|dark-grey|arc-symbolic|neutral-brown|neutral-grey] [--blue N] [--dark N]\n",
+                "  [--variant arc|dark-grey|arc-symbolic|neutral-brown|neutral-grey] [--blue N] [--dark N] [--glow N]\n",
                 "  [--live --confirm] [--sid SID] [--receipt PATH] [--dry-run]\n",
                 "  'symbolic' is an alias for 'arc-symbolic'; 'menu' launches the GUI; fresh default is arc (Vanilla ARC).\n",
                 "Actions: install apply merge repair uninstall revert verify status refresh task-on task-off refresh-worker.\n",
@@ -525,4 +554,73 @@ pub fn demo_paths() -> Result<(PathBuf, PathBuf)> {
     }
     let base = guard.as_ref().context("Sandbox unavailable")?.path();
     Ok((base.join("state"), base.join("resources")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_glow_is_35() {
+        assert_eq!(Settings::default().glow, 35);
+    }
+
+    #[test]
+    fn legacy_settings_json_defaults_glow() {
+        let s: Settings =
+            serde_json::from_str(r#"{"variant":"arc","blue":-10,"dark":20}"#).unwrap();
+        assert_eq!(s.glow, 35);
+        assert_eq!(s.blue, -10);
+        assert_eq!(s.dark, 20);
+    }
+
+    #[test]
+    fn settings_json_roundtrips_glow() {
+        let s = Settings {
+            variant: "arc".into(),
+            blue: 0,
+            dark: 0,
+            glow: 62,
+        };
+        let txt = serde_json::to_string(&s).unwrap();
+        assert!(txt.contains("\"glow\":62"), "{txt}");
+        let back: Settings = serde_json::from_str(&txt).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn resolve_settings_glow_precedence_and_range() {
+        let recorded = Settings {
+            glow: 10,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_settings(&Options::default(), Some(&recorded))
+                .unwrap()
+                .glow,
+            10
+        );
+        let explicit = Options {
+            glow: Some(80),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_settings(&explicit, Some(&recorded)).unwrap().glow,
+            80
+        );
+        assert_eq!(
+            resolve_settings(&Options::default(), None).unwrap().glow,
+            35
+        );
+        for bad in [-1, 101] {
+            let o = Options {
+                glow: Some(bad),
+                ..Default::default()
+            };
+            assert!(resolve_settings(&o, None).is_err(), "{bad}");
+        }
+        let mut corrupt = Settings::default();
+        corrupt.glow = 101;
+        assert!(corrupt.canonical().is_err());
+    }
 }
