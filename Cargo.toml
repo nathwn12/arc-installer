@@ -26,7 +26,9 @@ windows-sys = { version = "0.61.2", features = [
  "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Console"
 ] }
 
-eframe = { version = "=0.32.3", default-features = false, features = ["default_fonts", "glow"] }
+# GUI: Rune (anomalyco/rune), git-pinned to a dev rev — pre-release, no
+# crates.io release yet. Pin rule: one URL + one rev everywhere.
+rune = { git = "https://github.com/anomalyco/rune", rev = "0f59038a40e4134a89a31e1a58ff02065b435d07" }
 
 [features]
 default = ["live-installer"]
