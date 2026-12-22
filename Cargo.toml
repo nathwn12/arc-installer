@@ -1,6 +1,6 @@
 [package]
 name = "arc-installer"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 publish = false
 default-run = "ArcInstaller"
@@ -28,7 +28,14 @@ windows-sys = { version = "0.61.2", features = [
 
 # GUI: Rune (anomalyco/rune), git-pinned to a dev rev — pre-release, no
 # crates.io release yet. Pin rule: one URL + one rev everywhere.
-rune = { git = "https://github.com/anomalyco/rune", rev = "0f59038a40e4134a89a31e1a58ff02065b435d07" }
+# Lean set (post-1.0.1 diet): default-features=false + explicit runtime
+# features only. The window uses keyed elements, drag, scroll, overlay,
+# motion, raw Pixels previews (own PNG decode in src/png.rs), embedded
+# fonts and accessibility roles — no media, no Rune image codecs, no
+# svg, no text fields, no web/pdf/spell/devtools/headless paths.
+rune = { git = "https://github.com/anomalyco/rune", rev = "0f59038a40e4134a89a31e1a58ff02065b435d07", default-features = false, features = [
+  "accessibility", "embedded-fonts", "text-selection", "uber-shaders",
+] }
 
 [features]
 default = ["live-installer"]

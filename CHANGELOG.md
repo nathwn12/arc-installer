@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-22
+
+### Added
+
+- **Build progress and cancel.** Running Install or Merge now reports
+  per-payload and per-icon progress in the status line while the theme
+  files build, with a Cancel button that aborts the build before
+  anything is promoted or applied. Cancel is cooperative and
+  build-phase only: once applying starts, the run finishes.
+
+- **Keyboard brightness slider.** The slider takes Tab focus and steps
+  with the arrow keys (Page Up and Page Down step by ten, Home and End
+  jump to the ends, held keys repeat). Assistive technology receives
+  the slider value and its increment, decrement, and set actions.
+
+- **Visible focus ring.** Tabbing to a control now draws a ring around
+  it, matching the pointer hover and pressed states.
+
+### Changed
+
+- **Restore button visible at the default size.** The default window
+  is slightly taller and button padding is tighter, so Install ARC and
+  Restore original icons both fit fully without scrolling.
+
+- **Lean Rune feature set.** The GUI dependency builds with an
+  explicit minimal feature set instead of the full default set: no
+  web, PDF, spellcheck, devtools, headless, media, or image-codec
+  paths the window never uses. The release exe shrinks from
+  19,546,112 bytes to 15,271,424 bytes.
+
 ## [1.0.1] — 2026-12-22
 
 ### Changed

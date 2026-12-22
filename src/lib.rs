@@ -112,7 +112,46 @@ pub fn live_paths() -> (PathBuf, PathBuf) {
         PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("SystemResources"),
     )
 }
+/// Error text for a user-cancelled build. Cooperative only: workers
+/// check the flag at safe points (the theme build, before anything is
+/// promoted or applied), never mid-write.
+pub const CANCELLED: &str = "cancelled by user";
+
+/// Cooperative progress + cancel handle for GUI workers. CLI paths pass
+/// `None`. `report` sends a status line and wakes the UI poll loop.
+pub struct Job {
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub progress: Option<std::sync::mpsc::Sender<String>>,
+    pub wake: Option<rune::Waker>,
+}
+
+impl Job {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn report(&self, msg: String) {
+        if let Some(tx) = &self.progress {
+            let _ = tx.send(msg);
+        }
+        if let Some(w) = &self.wake {
+            w();
+        }
+    }
+}
+
 pub fn run(action: &str, s: &Settings, root: &Path, system: &Path, live: bool) -> Result<String> {
+    run_job(action, s, root, system, live, None)
+}
+
+pub fn run_job(
+    action: &str,
+    s: &Settings,
+    root: &Path,
+    system: &Path,
+    live: bool,
+    job: Option<&Job>,
+) -> Result<String> {
     let s = s.canonical()?;
     let action_head = action.split_whitespace().next().unwrap_or("");
     if live {
@@ -143,7 +182,7 @@ pub fn run(action: &str, s: &Settings, root: &Path, system: &Path, live: bool) -
             shell::run(action, root, live)
         }
         "install" | "apply" | "merge" | "repair" | "uninstall" | "revert" | "verify" | "status" => {
-            let out = install::run(action_head, &s, root, system, live)?;
+            let out = install::run_job(action_head, &s, root, system, live, job)?;
             // One click must be the whole job: after a LIVE file change,
             // refresh the shell icon cache and restart Explorer so the new
             // icons show immediately, with no second button to press. A

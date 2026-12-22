@@ -571,6 +571,16 @@ fn under_windows(p: &Path) -> bool {
 /// fresh unused ordinals. Every non-icon resource is preserved verbatim.
 /// Writes only `out` (a new file); all invariants are verified before return.
 pub fn merge(original: &Path, theme: &[u8], out: &Path, s: &crate::Settings) -> Result<()> {
+    merge_job(original, theme, out, s, None)
+}
+
+pub fn merge_job(
+    original: &Path,
+    theme: &[u8],
+    out: &Path,
+    s: &crate::Settings,
+    job: Option<&crate::Job>,
+) -> Result<()> {
     if out == original {
         bail!("merge output must not be the original payload");
     }
@@ -652,8 +662,22 @@ pub fn merge(original: &Path, theme: &[u8], out: &Path, s: &crate::Settings) -> 
     let mut max_used = used.iter().copied().max().unwrap_or(0);
 
     // Recolor every theme icon once, then derive the group directory sizes.
+    // This is the long CPU stretch of a build, so the cooperative cancel
+    // flag is checked here (output still goes only to the stage path).
     let mut recolored: HashMap<usize, Vec<u8>> = HashMap::new();
+    let icon_total = theme_icons.len();
     for (i, e) in theme_icons.iter().enumerate() {
+        if let Some(j) = job {
+            if j.is_cancelled() {
+                bail!(crate::CANCELLED);
+            }
+            if i == 0 || (i + 1) % 16 == 0 || i + 1 == icon_total {
+                j.report(format!(
+                    "Building theme files: icon {}/{icon_total}",
+                    i + 1
+                ));
+            }
+        }
         let c = crate::color::recolor(&e.data, s)
             .with_context(|| format!("recoloring RT_ICON {}", e.name_form))?;
         recolored.insert(i, c);

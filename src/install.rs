@@ -1038,7 +1038,12 @@ fn promote_stage(
     Ok(())
 }
 
+#[cfg(test)]
 fn build_stage(root: &Path, s: &crate::Settings) -> Result<String> {
+    build_stage_job(root, s, None)
+}
+
+fn build_stage_job(root: &Path, s: &crate::Settings, job: Option<&crate::Job>) -> Result<String> {
     validate_variant(&s.variant)?;
     let orig = load_orig(root)?;
     let seq = build_seq();
@@ -1051,7 +1056,31 @@ fn build_stage(root: &Path, s: &crate::Settings) -> Result<String> {
         "ARC-INSTALLER-MERGE: variant={} blue={} dark={} (staged separately)",
         s.variant, s.blue, s.dark
     )];
-    for e in &orig.files {
+    // Cooperative cancel is checked only here, during the build: the
+    // stage and manifest written so far live in fresh `.build-<seq>`
+    // directories that nothing points at yet, so aborting (and removing
+    // them) leaves the previous stage and manifest authoritative.
+    let cancelled = |stage_dir: &Path, manifest_rel: &str| -> Result<()> {
+        if job.map(|j| j.is_cancelled()).unwrap_or(false) {
+            let _ = fs::remove_dir_all(stage_dir);
+            if let Ok(manifest_dir) = safe_child(root, manifest_rel) {
+                let _ = fs::remove_dir_all(manifest_dir);
+            }
+            bail!(crate::CANCELLED);
+        }
+        Ok(())
+    };
+    let total = orig.files.len();
+    for (idx, e) in orig.files.iter().enumerate() {
+        cancelled(&stage_dir, &manifest_rel)?;
+        if let Some(j) = job {
+            j.report(format!(
+                "Building theme files: {} ({}/{})",
+                e.name,
+                idx + 1,
+                total
+            ));
+        }
         if !is_hex64(&e.sha256) {
             bail!("{}: originalSha256 is not a SHA-256 digest", e.name);
         }
@@ -1072,7 +1101,7 @@ fn build_stage(root: &Path, s: &crate::Settings) -> Result<String> {
                 e.name
             );
         }
-        crate::merge::merge(&original, &theme, &out, s)?;
+        crate::merge::merge_job(&original, &theme, &out, s, job)?;
         let merged_sha = sha256_file(&out)?;
         let merged_size = fs::metadata(&out)?.len();
         if merged_size == 0 {
@@ -1120,6 +1149,7 @@ fn build_stage(root: &Path, s: &crate::Settings) -> Result<String> {
             );
         }
     }
+    cancelled(&stage_dir, &manifest_rel)?;
     promote_stage(root, &stage_rel, &manifest_rel, &seq)?;
     lines.push("ARC-INSTALLER-MERGE: OK".to_string());
     Ok(lines.join("\n"))
@@ -1605,7 +1635,13 @@ fn verify_check(root: &Path, system: &Path) -> Result<String> {
 
 // Action dispatch.
 
-fn action_install(root: &Path, system: &Path, s: &crate::Settings, live: bool) -> Result<String> {
+fn action_install(
+    root: &Path,
+    system: &Path,
+    s: &crate::Settings,
+    live: bool,
+    job: Option<&crate::Job>,
+) -> Result<String> {
     validate_variant(&s.variant)?;
     let (root, system) = validate_paths(root, system, live)?;
     let fresh = !root.join(STATE).exists()
@@ -1614,7 +1650,10 @@ fn action_install(root: &Path, system: &Path, s: &crate::Settings, live: bool) -
     let mut out = Vec::new();
     if fresh {
         out.push(capture_originals(&root, &system)?);
-        out.push(build_stage(&root, s)?);
+        out.push(build_stage_job(&root, s, job)?);
+        if let Some(j) = job {
+            j.report("Applying built theme files...".to_owned());
+        }
         out.push(apply_merged(&root, &system, live)?);
     } else {
         let recorded_variant = load_state(&root)?
@@ -1663,7 +1702,10 @@ fn action_install(root: &Path, system: &Path, s: &crate::Settings, live: bool) -
         // build_stage writes to a fresh stage and manifest, then promotes them
         // only after full validation; an earlier build failure leaves the old
         // known hashes and stage intact.
-        out.push(build_stage(&root, s)?);
+        out.push(build_stage_job(&root, s, job)?);
+        if let Some(j) = job {
+            j.report("Applying built theme files...".to_owned());
+        }
         out.push(apply_merged(&root, &system, live)?);
     }
     out.push(verify_check(&root, &system)?);
@@ -1815,12 +1857,24 @@ fn action_status(root: &Path, system: &Path, s: &crate::Settings, live: bool) ->
     }
 }
 
+#[cfg(test)]
 pub fn run(
     action: &str,
     s: &crate::Settings,
     root: &Path,
     system: &Path,
     live: bool,
+) -> anyhow::Result<String> {
+    run_job(action, s, root, system, live, None)
+}
+
+pub fn run_job(
+    action: &str,
+    s: &crate::Settings,
+    root: &Path,
+    system: &Path,
+    live: bool,
+    job: Option<&crate::Job>,
 ) -> anyhow::Result<String> {
     if matches!(
         action,
@@ -1830,7 +1884,7 @@ pub fn run(
         migrate_legacy(&r)?;
     }
     match action {
-        "install" => action_install(root, system, s, live),
+        "install" => action_install(root, system, s, live, job),
         "uninstall" => {
             let (r, sy) = validate_paths(root, system, live)?;
             let out = restore_originals(&r, &sy, live, "uninstall")?;
@@ -1848,7 +1902,7 @@ pub fn run(
         }
         "merge" => {
             let (r, _) = validate_paths(root, system, live)?;
-            build_stage(&r, s)
+            build_stage_job(&r, s, job)
         }
         "repair" => action_repair(root, system, live),
         "status" => action_status(root, system, s, live),
@@ -2262,6 +2316,25 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_build_keeps_previous_manifest_and_stage() {
+        let (sb, s) = seed();
+        let before = fs::read(sb.root.join(INSTALLED)).unwrap();
+        let (ptx, _prx) = std::sync::mpsc::channel();
+        let job = crate::Job {
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            progress: Some(ptx),
+            wake: None,
+        };
+        let err = build_stage_job(&sb.root, &s, Some(&job)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains(crate::CANCELLED),
+            "unexpected error: {err:#}"
+        );
+        assert_eq!(fs::read(sb.root.join(INSTALLED)).unwrap(), before);
+        sb.cleanup();
+    }
+
+    #[test]
     fn failed_rebuild_keeps_previous_manifest_and_stage() {
         let (sb, mut s) = seed();
         s.blue = 40;
@@ -2546,7 +2619,7 @@ mod tests {
         assert_ne!(updated_sha, old_orig_sha);
         write_bytes(&sb.system.join(name), &updated_stock);
 
-        let out = action_install(&sb.root, &sb.system, &settings, false).unwrap();
+        let out = action_install(&sb.root, &sb.system, &settings, false, None).unwrap();
         assert!(out.contains("re-capture"), "{}", out);
         // The originals record adopted the new stock hash, and the previous
         // backup bytes survive under the preservation name.

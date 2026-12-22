@@ -82,7 +82,7 @@ Variant ids for `--variant`; `arc` (Vanilla ARC) is the default:
 | --- | --- |
 | `ACTION` | `install`, `apply`, `merge`, `repair`, `uninstall`, `revert`, `verify`, `status`, `refresh`, `task-on`, `task-off`, or `refresh-worker` (positional, first argument) |
 | `--variant` | Variant id; default `arc` |
-| `--blue`, `--dark` | Brightness adjustment, -100 to 100; the GUI exposes one brightness slider, -100 darker, 0 original, +100 brighter |
+| `--blue`, `--dark` | Brightness adjustment, -100 to 100; the GUI exposes one brightness slider, -100 darker, 0 original, +100 brighter (drag it, or Tab to it and use the arrow keys) |
 | `--live --confirm` | Required together for any action that writes to this PC; without them an action runs on a copy only |
 
 One recipe — install directly with a brighter arc, then switch back:

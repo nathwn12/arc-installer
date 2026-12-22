@@ -2,7 +2,9 @@
 //! work (install actions, preview decode) runs on threads and reports back
 //! through mpsc channels consumed in `poll`, woken via the setup `Waker`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 
 use rune::tok::{self, motion, type_};
 use rune::{AppSpec, Color, Cursor, Cx, Drag, El, Key, KeyEvent, Phase, Pixels, ScrollSpec, SurfaceFit, Tx, Waker, col, el, row, text};
@@ -272,6 +274,9 @@ struct State {
     settings: Settings,
     busy: bool,
     receiver: Option<Receiver<anyhow::Result<String>>>,
+    job_cancel: Option<Arc<AtomicBool>>,
+    progress_rx: Option<Receiver<String>>,
+    cancellable: bool,
     pending: Option<ConfirmKind>,
     view: View,
     show_advanced: bool,
@@ -305,6 +310,9 @@ impl State {
             settings,
             busy: false,
             receiver: None,
+            job_cancel: None,
+            progress_rx: None,
+            cancellable: false,
             pending: None,
             view: View::Compare,
             show_advanced: false,
@@ -369,6 +377,28 @@ impl State {
         self.spawn(kind.action());
     }
 
+    /// Start cooperative progress/cancel wiring for one worker run.
+    /// Only the build-based actions (install, merge) are cancellable;
+    /// the flag is cleared again once the worker reports it is applying.
+    fn begin_job(&mut self, action: &str) -> Option<crate::Job> {
+        let (ptx, prx) = mpsc::channel();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.job_cancel = Some(flag.clone());
+        self.progress_rx = Some(prx);
+        self.cancellable = matches!(action, "install" | "merge");
+        Some(crate::Job {
+            cancel: flag,
+            progress: Some(ptx),
+            wake: self.waker.clone(),
+        })
+    }
+
+    fn clear_job(&mut self) {
+        self.job_cancel = None;
+        self.progress_rx = None;
+        self.cancellable = false;
+    }
+
     fn spawn(&mut self, action: &'static str) {
         if self.busy {
             return;
@@ -376,6 +406,7 @@ impl State {
         let settings = self.settings.clone();
         let (tx, rx) = mpsc::channel();
         let wake = self.waker.clone();
+        let job = self.begin_job(action);
         self.receiver = Some(rx);
         self.busy = true;
         self.last_action = Some(action.to_owned());
@@ -383,7 +414,7 @@ impl State {
         std::thread::spawn(move || {
             let outcome = (|| -> anyhow::Result<String> {
                 let (root, system) = crate::demo_paths()?;
-                crate::run(action, &settings, &root, &system, false)
+                crate::run_job(action, &settings, &root, &system, false, job.as_ref())
             })();
             let _ = tx.send(outcome);
             if let Some(w) = wake {
@@ -400,6 +431,7 @@ impl State {
         let settings = self.settings.clone();
         let (tx, rx) = mpsc::channel();
         let wake = self.waker.clone();
+        let job = self.begin_job(action);
         self.receiver = Some(rx);
         self.busy = true;
         self.last_action = Some(action.to_owned());
@@ -409,7 +441,7 @@ impl State {
             let outcome = (|| -> anyhow::Result<String> {
                 let (root, system) = crate::live_paths();
                 crate::security::preflight(&system)?;
-                crate::run(action, &settings, &root, &system, true)
+                crate::run_job(action, &settings, &root, &system, true, job.as_ref())
             })();
             let _ = tx.send(outcome);
             if let Some(w) = wake {
@@ -427,6 +459,7 @@ impl State {
         let settings = self.settings.clone();
         let (tx, rx) = mpsc::channel();
         let wake = self.waker.clone();
+        let job = self.begin_job(action);
         self.receiver = Some(rx);
         self.busy = true;
         self.last_action = Some(action.to_owned());
@@ -450,10 +483,10 @@ impl State {
                 if use_live {
                     let (root, system) = crate::live_paths();
                     crate::security::preflight(&system)?;
-                    crate::run(action, &settings, &root, &system, true)
+                    crate::run_job(action, &settings, &root, &system, true, job.as_ref())
                 } else {
                     let (root, system) = crate::demo_paths()?;
-                    crate::run(action, &settings, &root, &system, false)
+                    crate::run_job(action, &settings, &root, &system, false, job.as_ref())
                 }
             })();
             let _ = tx.send(outcome);
@@ -481,17 +514,29 @@ impl State {
                 self.last_was_live = false;
                 self.busy = false;
                 self.receiver = None;
+                self.clear_job();
                 true
             }
             Ok(Err(err)) => {
                 let text = format!("{err:#}");
-                self.last_output = text.clone();
-                self.last_error = Some(text);
-                self.status = format!("{} failed", self.last_action.as_deref().unwrap_or("Action"));
+                if text == crate::CANCELLED {
+                    self.last_output = "Cancelled by user during theme build. The new theme was not applied; run Install again to finish.".to_owned();
+                    self.last_error = None;
+                    self.status = format!(
+                        "{} cancelled",
+                        self.last_action.as_deref().unwrap_or("Action")
+                    );
+                } else {
+                    self.last_output = text.clone();
+                    self.last_error = Some(text);
+                    self.status =
+                        format!("{} failed", self.last_action.as_deref().unwrap_or("Action"));
+                }
                 self.show_output = true;
                 self.last_was_live = false;
                 self.busy = false;
                 self.receiver = None;
+                self.clear_job();
                 true
             }
             Err(mpsc::TryRecvError::Empty) => false,
@@ -502,9 +547,27 @@ impl State {
                 self.last_was_live = false;
                 self.busy = false;
                 self.receiver = None;
+                self.clear_job();
                 true
             }
         }
+    }
+
+    /// Drain worker progress lines into the status text. An "Applying"
+    /// line ends the cancellable build phase. True on change.
+    fn poll_progress(&mut self) -> bool {
+        let Some(rx) = self.progress_rx.as_ref() else {
+            return false;
+        };
+        let mut changed = false;
+        while let Ok(msg) = rx.try_recv() {
+            if msg.starts_with("Applying") {
+                self.cancellable = false;
+            }
+            self.status = msg;
+            changed = true;
+        }
+        changed
     }
 
     /// Drive the preview image: collect a finished background load, kick
@@ -600,9 +663,11 @@ fn setup(s: &mut State, waker: Waker) {
 }
 
 fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
+    // Progress first, so a completion landing in the same tick wins.
+    let c = s.poll_progress();
     let a = s.poll_receiver();
     let b = s.sync_preview();
-    a || b
+    a || b || c
 }
 
 fn on_key(s: &mut State, e: &KeyEvent, _tx: &mut Tx) -> bool {
@@ -641,9 +706,10 @@ fn btn(
         .role("button")
         .label(label.to_owned())
         .disabled(disabled)
+        .focusable(true)
         .cursor(Cursor::Pointer)
         .px(16.0)
-        .py(10.0)
+        .py(8.0)
         .radius(6.0)
         .fill(fill)
         .center()
@@ -685,6 +751,22 @@ fn status_panel(s: &State, t: &tok::Theme) -> El {
         );
     if s.busy {
         inner = inner.child(text("working...").font(BODY_T).color(t.text_secondary));
+        if s.cancellable {
+            inner = inner.child(btn(
+                "job-cancel",
+                "Cancel",
+                t.control_off,
+                t.text,
+                false,
+                |st: &mut State| {
+                    if let Some(c) = &st.job_cancel {
+                        c.store(true, Ordering::SeqCst);
+                    }
+                    st.cancellable = false;
+                    st.status = "Cancelling...".to_owned();
+                },
+            ));
+        }
     }
     if let Some(err) = &s.last_error {
         inner = inner.child(
@@ -720,6 +802,36 @@ fn slider_el(s: &State, t: &tok::Theme) -> El {
                 .role("slider")
                 .label("Brightness")
                 .disabled(s.busy)
+                .focusable(true)
+                .range_value(s.settings.dark as f64, -100.0, 100.0)
+                .range_step(1.0)
+                .on_step(|st: &mut State, delta: i32, _tx: &mut Tx| {
+                    if st.busy {
+                        return;
+                    }
+                    let nv = (st.settings.dark as i32 + delta).clamp(-100, 100) as i16;
+                    st.settings.blue = nv;
+                    st.settings.dark = nv;
+                    st.status = "Ready".to_owned();
+                })
+                .on_step_limit(|st: &mut State, max: bool, _tx: &mut Tx| {
+                    if st.busy {
+                        return;
+                    }
+                    let nv = if max { 100 } else { -100 };
+                    st.settings.blue = nv;
+                    st.settings.dark = nv;
+                    st.status = "Ready".to_owned();
+                })
+                .on_set_value(|st: &mut State, v: f64, _tx: &mut Tx| {
+                    if st.busy {
+                        return;
+                    }
+                    let nv = v.round().clamp(-100.0, 100.0) as i16;
+                    st.settings.blue = nv;
+                    st.settings.dark = nv;
+                    st.status = "Ready".to_owned();
+                })
                 .size(w, h)
                 .motion(motion::SNAPPY)
                 .on_drag(move |st: &mut State, d: &mut Drag, tx: &mut Tx| {
@@ -811,10 +923,11 @@ fn left_column(s: &State, t: &tok::Theme) -> El {
             .label(label)
             .checked(selected)
             .disabled(s.busy)
+            .focusable(true)
             .cursor(Cursor::Pointer)
             .w_full()
             .px(16.0)
-            .py(10.0)
+            .py(8.0)
             .radius(6.0)
             .child(
                 text(row_text)
@@ -840,20 +953,25 @@ fn left_column(s: &State, t: &tok::Theme) -> El {
             .gap(8.0)
             .items_center()
             .child(text("Brightness").font(STRONG).color(t.text).grow(1.0))
-            .child(btn(
-                "reset-brightness",
-                "Reset to original",
-                t.control_off,
-                if s.settings.dark != 0 { t.text } else { t.text_secondary },
-                s.settings.dark == 0,
-                |st: &mut State| {
-                    if st.settings.dark != 0 {
-                        st.settings.blue = 0;
-                        st.settings.dark = 0;
-                        st.status = "Ready".to_owned();
-                    }
-                },
-            )),
+            // Inset ring: this button sits flush at the scroll column's
+            // right edge, where the default outset ring would clip.
+            .child(
+                btn(
+                    "reset-brightness",
+                    "Reset to original",
+                    t.control_off,
+                    if s.settings.dark != 0 { t.text } else { t.text_secondary },
+                    s.settings.dark == 0,
+                    |st: &mut State| {
+                        if st.settings.dark != 0 {
+                            st.settings.blue = 0;
+                            st.settings.dark = 0;
+                            st.status = "Ready".to_owned();
+                        }
+                    },
+                )
+                .focus_ring(2.0, -1.0, accent_text()),
+            ),
     );
     left = left.child(slider_el(s, t));
     left = left.child(
@@ -891,6 +1009,7 @@ fn actions_column(s: &State, t: &tok::Theme) -> El {
             .role("button")
             .label("Install ARC")
             .disabled(s.busy)
+            .focusable(true)
             .cursor(Cursor::Pointer)
             .w_full()
             .h(36.0)
@@ -1051,9 +1170,10 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
             .role("tab")
             .label(label.to_owned())
             .checked(selected)
+            .focusable(true)
             .cursor(Cursor::Pointer)
             .px(16.0)
-            .py(10.0)
+            .py(8.0)
             .radius(6.0)
             .fill(if selected { accent() } else { t.control_off })
             .center()
@@ -1108,7 +1228,7 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
     if s.view == View::Compare {
         if s.settings.dark == 0 {
             right = right.child(
-                text("Before and After are identical at Brightness +0 - drag the slider to see the change.")
+                text("Before and After are identical at Brightness +0 - drag the slider or use its arrow keys to see the change.")
                     .font(BODY_T)
                     .color(t.text_secondary)
                     .wrap(),
@@ -1249,7 +1369,10 @@ fn confirm_overlay(s: &State, t: &tok::Theme) -> El {
         .child(card)
 }
 
-fn view(s: &State, _cx: &mut Cx<State>) -> El {
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // Default keyboard focus ring for every focusable control that does
+    // not set its own (Rune paints it just outside the border box).
+    cx.focus_ring(2.0, 1.0, accent_text());
     let t = tok::theme(true);
     let main = row()
         .key("main")
@@ -1296,15 +1419,17 @@ pub fn launch(settings: Settings) -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     // Compact relaxed default: the old-days small window feel (the
-    // legacy WinForms form was 560 wide). 600x640 by default (tall
-    // enough that Install ARC is visible without scrolling), resizable
-    // down to 500x440; the Rune default feature set is used as-is.
+    // legacy WinForms form was 560 wide). 610x760 by default (tall
+    // enough that Install ARC and Restore original icons are both
+    // fully visible without scrolling at the default size), resizable
+    // down to 500x440; Rune runs its lean explicit feature set (see
+    // Cargo.toml).
     let spec = AppSpec {
         min_size: Some((500.0, 440.0)),
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::without_init("ArcInstaller", (600.0, 640.0), view)
+        ..AppSpec::without_init("ArcInstaller", (610.0, 760.0), view)
     };
     spec.with_state(State::new(settings))
         // Our own argv carries arc-installer flags (menu, --variant, ...);
@@ -1500,7 +1625,7 @@ mod tests {
     fn rune_variant_press_and_confirm_open_and_cancel() {
         use rune::{Env, Runtime};
         let state = State::new(Settings::default());
-        // Taller than the shipping 600x640 window so the Advanced toggle
+        // Taller than the shipping 610x760 window so the Advanced toggle
         // is inside the left scroll viewport for the pointer presses.
         // (720px stopped being enough once buttons/gaps grew to the
         // 16x10-padding / 8px-spacing sizing.)
