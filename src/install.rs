@@ -36,10 +36,8 @@ fn build_seq() -> String {
     )
 }
 
-// ---------------------------------------------------------------------------
 // On-disk truth files. A marker (`engine`/`version`) makes legacy state
 // fail closed instead of being interpreted as ours.
-// ---------------------------------------------------------------------------
 
 /// Variant and adjustments recorded by an earlier Rust sandbox run.
 /// Foreign, legacy or invalid state is treated as "nothing recorded".
@@ -604,9 +602,7 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_outcome
 }
 
-// ---------------------------------------------------------------------------
 // Path confinement and hashing.
-// ---------------------------------------------------------------------------
 
 fn lex_normalize(p: &Path) -> Result<PathBuf> {
     let abs = if p.is_absolute() {
@@ -745,9 +741,7 @@ fn hash_eq(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-// ---------------------------------------------------------------------------
 // Lock, journal, live classification.
-// ---------------------------------------------------------------------------
 
 struct LockGuard {
     path: PathBuf,
@@ -861,9 +855,7 @@ fn live_path(system: &Path, name: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
-// ---------------------------------------------------------------------------
 // Immutable-original capture and stage build.
-// ---------------------------------------------------------------------------
 
 fn mark_readonly(path: &Path) {
     if let Ok(md) = fs::metadata(path) {
@@ -1138,9 +1130,7 @@ fn validate_variant(v: &str) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // State writes and consistency helpers.
-// ---------------------------------------------------------------------------
 
 fn write_state(
     root: &Path,
@@ -1257,9 +1247,7 @@ fn abort_with_rollback(
     )
 }
 
-// ---------------------------------------------------------------------------
 // Mutating transactions.
-// ---------------------------------------------------------------------------
 
 fn apply_merged(root: &Path, system: &Path, live: bool) -> Result<String> {
     let orig = load_orig(root)?;
@@ -1472,9 +1460,7 @@ fn restore_originals(root: &Path, system: &Path, live: bool, verb: &str) -> Resu
     Ok(lines.join("\n"))
 }
 
-// ---------------------------------------------------------------------------
 // Read-only verification and status.
-// ---------------------------------------------------------------------------
 
 fn verify_check(root: &Path, system: &Path) -> Result<String> {
     let orig = load_orig(root)?;
@@ -1617,9 +1603,7 @@ fn verify_check(root: &Path, system: &Path) -> Result<String> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Action dispatch.
-// ---------------------------------------------------------------------------
 
 fn action_install(root: &Path, system: &Path, s: &crate::Settings, live: bool) -> Result<String> {
     validate_variant(&s.variant)?;
@@ -1880,10 +1864,8 @@ pub fn run(
     }
 }
 
-// ---------------------------------------------------------------------------
 // Focused tests. These exercise the read-only and drift-guard paths with
 // hand-crafted truth files, so they depend on no other leaf implementation.
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -2311,7 +2293,6 @@ mod tests {
     #[test]
     fn backup_once_replaces_poisoned_destination() {
         let src_content = r#"{"mode":"installed","files":[]}"#;
-        // Empty destination is replaced with a fresh copy.
         {
             let sb = Sandbox::new();
             fs::write(sb.root.join(STATE), src_content).unwrap();
@@ -2323,7 +2304,6 @@ mod tests {
             );
             sb.cleanup();
         }
-        // Unparseable destination is replaced.
         {
             let sb = Sandbox::new();
             fs::write(sb.root.join(STATE), src_content).unwrap();
@@ -2335,7 +2315,6 @@ mod tests {
             );
             sb.cleanup();
         }
-        // Directory destination is replaced with a regular file copy.
         {
             let sb = Sandbox::new();
             fs::write(sb.root.join(STATE), src_content).unwrap();
@@ -2348,7 +2327,6 @@ mod tests {
             );
             sb.cleanup();
         }
-        // A valid existing backup is kept (once semantics).
         {
             let sb = Sandbox::new();
             fs::write(sb.root.join(STATE), src_content).unwrap();
@@ -2360,7 +2338,6 @@ mod tests {
             );
             sb.cleanup();
         }
-        // Symlink destination is refused and its target stays untouched.
         #[cfg(windows)]
         {
             let sb = Sandbox::new();
@@ -2418,7 +2395,6 @@ mod tests {
     #[test]
     fn legacy_version_key_fails_closed() {
         let h = sha256_hex(b"x");
-        // state branch
         {
             let sb = Sandbox::new();
             let files: Vec<String> = crate::NAMES
@@ -2436,7 +2412,6 @@ mod tests {
             assert!(!sb.root.join("state.legacy-backup.json").exists());
             sb.cleanup();
         }
-        // installed branch
         {
             let sb = Sandbox::new();
             let files: Vec<String> = crate::NAMES
@@ -2456,7 +2431,6 @@ mod tests {
             assert!(load_installed(&sb.root).is_err());
             sb.cleanup();
         }
-        // originals branch
         {
             let sb = Sandbox::new();
             fs::create_dir_all(sb.root.join(ORIGINALS)).unwrap();

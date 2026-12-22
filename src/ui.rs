@@ -29,7 +29,8 @@ fn variant_label(id: &str) -> &'static str {
 }
 
 fn accent() -> Color {
-    Color::srgb_u8(0x3E, 0x86, 0xC2)
+    // #2B6CA8: white text on this accent is 5.51:1 (WCAG AA).
+    Color::srgb_u8(0x2B, 0x6C, 0xA8)
 }
 
 fn panel() -> Color {
@@ -37,7 +38,20 @@ fn panel() -> Color {
 }
 
 fn danger() -> Color {
-    Color::srgb_u8(0xE5, 0x53, 0x4B)
+    // #BE332B: white text on this red is 5.68:1 (WCAG AA).
+    Color::srgb_u8(0xBE, 0x33, 0x2B)
+}
+
+fn accent_text() -> Color {
+    // #7FB3E6 on panel #2D2D30 is 6.21:1 (WCAG AA). The fill accent as
+    // text on charcoal is only 2.49:1, so text on dark uses this lift.
+    Color::srgb_u8(0x7F, 0xB3, 0xE6)
+}
+
+fn danger_text() -> Color {
+    // #FF8A80 on panel #2D2D30 is 6.01:1 (WCAG AA); the fill red as
+    // text on charcoal is only 2.42:1.
+    Color::srgb_u8(0xFF, 0x8A, 0x80)
 }
 
 fn healthy() -> Color {
@@ -174,7 +188,7 @@ fn badge_text(recorded: &Option<Settings>) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "live-installer"))]
 #[allow(unused_variables)]
 fn confirm_scope(kind: ConfirmKind) -> &'static str {
     #[cfg(feature = "live-installer")]
@@ -595,6 +609,9 @@ fn on_key(s: &mut State, e: &KeyEvent, _tx: &mut Tx) -> bool {
     if s.pending.is_some() && e.key == Key::Escape {
         s.pending = None;
         true
+    } else if s.pending.is_some() && e.key == Key::Enter {
+        s.confirm_pending();
+        true
     } else {
         false
     }
@@ -625,8 +642,8 @@ fn btn(
         .label(label.to_owned())
         .disabled(disabled)
         .cursor(Cursor::Pointer)
-        .px(10.0)
-        .py(5.0)
+        .px(16.0)
+        .py(10.0)
         .radius(6.0)
         .fill(fill)
         .center()
@@ -641,7 +658,7 @@ fn header(s: &State, t: &tok::Theme) -> El {
     row()
         .key("header")
         .w_full()
-        .gap(10.0)
+        .gap(8.0)
         .items_center()
         .child(text("ArcInstaller").font(HEADING).color(t.text))
         .child(text(s.live_badge.clone()).font(BODY_T).color(t.text_secondary).wrap())
@@ -673,7 +690,7 @@ fn status_panel(s: &State, t: &tok::Theme) -> El {
         inner = inner.child(
             text(format!("Last error: {err}"))
                 .font(BODY_T)
-                .color(danger())
+                .color(danger_text())
                 .wrap(),
         );
     }
@@ -689,7 +706,7 @@ fn status_panel(s: &State, t: &tok::Theme) -> El {
 fn slider_el(s: &State, t: &tok::Theme) -> El {
     // 124px (not 150): with the Darker/value/Brighter labels and gaps the row
     // must fit the left column's content width without clipping "Brighter".
-    let (w, h, kd, bar) = (124.0, 20.0, 16.0, 4.0);
+    let (w, h, kd, bar) = (124.0, 28.0, 18.0, 4.0);
     let travel = w - kd;
     let frac = ((s.settings.dark as f32 + 100.0) / 200.0).clamp(0.0, 1.0);
     row()
@@ -779,7 +796,7 @@ fn slider_el(s: &State, t: &tok::Theme) -> El {
 }
 
 fn left_column(s: &State, t: &tok::Theme) -> El {
-    let mut left = col().key("left").w_full().gap(6.0);
+    let mut left = col().key("left").w_full().gap(8.0);
     left = left.child(text("Theme").font(STRONG).color(t.text));
     for (id, label, _featured) in VARIANTS {
         let selected = s.settings.variant == id;
@@ -796,8 +813,8 @@ fn left_column(s: &State, t: &tok::Theme) -> El {
             .disabled(s.busy)
             .cursor(Cursor::Pointer)
             .w_full()
-            .px(10.0)
-            .py(6.0)
+            .px(16.0)
+            .py(10.0)
             .radius(6.0)
             .child(
                 text(row_text)
@@ -866,7 +883,7 @@ fn left_column(s: &State, t: &tok::Theme) -> El {
 }
 
 fn actions_column(s: &State, t: &tok::Theme) -> El {
-    let mut col_el = col().key("actions").w_full().gap(6.0);
+    let mut col_el = col().key("actions").w_full().gap(8.0);
     #[cfg(feature = "live-installer")]
     {
         let mut install = el()
@@ -947,12 +964,12 @@ fn advanced_column(s: &State, t: &tok::Theme) -> El {
     col()
         .key("advanced")
         .w_full()
-        .gap(6.0)
+        .gap(8.0)
         .child(text("Diagnostics").font(STRONG).color(t.text))
         .child(
             row()
                 .key("adv-diagnostics")
-                .gap(6.0)
+                .gap(8.0)
                 .child(btn("adv-check-status", "Check status", t.control_off, t.text, s.busy, |st: &mut State| {
                     st.spawn_status("status");
                 }))
@@ -965,7 +982,7 @@ fn advanced_column(s: &State, t: &tok::Theme) -> El {
         .child(
             row()
                 .key("adv-recovery")
-                .gap(6.0)
+                .gap(8.0)
                 .child(ask_btn("adv-revert", "Revert", ConfirmKind::Revert, s, t))
                 .child(ask_btn("adv-repair", "Repair", ConfirmKind::Repair, s, t))
                 .child(ask_btn("adv-uninstall", "Uninstall", ConfirmKind::Uninstall, s, t)),
@@ -974,7 +991,7 @@ fn advanced_column(s: &State, t: &tok::Theme) -> El {
         .child(
             row()
                 .key("adv-tinkering-1")
-                .gap(6.0)
+                .gap(8.0)
                 .child(ask_btn("adv-preview-install", "Preview install", ConfirmKind::Install, s, t))
                 .child(ask_btn("adv-apply", "Apply built theme", ConfirmKind::Apply, s, t))
                 .child(ask_btn("adv-merge", "Merge only", ConfirmKind::Merge, s, t)),
@@ -982,7 +999,7 @@ fn advanced_column(s: &State, t: &tok::Theme) -> El {
         .child(
             row()
                 .key("adv-tinkering-2")
-                .gap(6.0)
+                .gap(8.0)
                 .child(ask_btn("adv-task-on", "Task on", ConfirmKind::TaskOn, s, t))
                 .child(ask_btn("adv-task-off", "Task off", ConfirmKind::TaskOff, s, t))
                 .child(ask_btn("adv-refresh-worker", "Refresh worker", ConfirmKind::RefreshWorker, s, t)),
@@ -1025,7 +1042,7 @@ fn preview_cell(s: &State, t: &tok::Theme, label: &str, pixels: &Pixels, single:
 }
 
 fn right_column(s: &State, t: &tok::Theme) -> El {
-    let mut right = col().key("right").grow(1.0).shrink().min_h(0.0).gap(6.0);
+    let mut right = col().key("right").grow(1.0).shrink().min_h(0.0).gap(8.0);
     right = right.child(text("Preview").font(STRONG).color(t.text));
     let seg = |key: &str, label: &str, view: View| {
         let selected = s.view == view;
@@ -1035,8 +1052,8 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
             .label(label.to_owned())
             .checked(selected)
             .cursor(Cursor::Pointer)
-            .px(10.0)
-            .py(5.0)
+            .px(16.0)
+            .py(10.0)
             .radius(6.0)
             .fill(if selected { accent() } else { t.control_off })
             .center()
@@ -1050,7 +1067,7 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
     right = right.child(
         row()
             .key("view-segments")
-            .gap(6.0)
+            .gap(8.0)
             .child(seg("view-compare", "Compare", View::Compare))
             .child(seg("view-before", "Before", View::Before))
             .child(seg("view-after", "After", View::After)),
@@ -1059,7 +1076,7 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
         right = right.child(
             text(format!("Preview unavailable: {err}"))
                 .font(BODY_T)
-                .color(danger())
+                .color(danger_text())
                 .wrap(),
         );
         right = right.child(btn(
@@ -1080,7 +1097,7 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
         return right.scroll(ScrollSpec::default());
     }
     let single = s.view != View::Compare;
-    let mut cells = row().key("preview-cells").w_full().gap(10.0);
+    let mut cells = row().key("preview-cells").w_full().gap(8.0);
     if s.view != View::After {
         cells = cells.child(preview_cell(s, t, "Before", &s.before, single));
     }
@@ -1113,7 +1130,7 @@ fn right_column(s: &State, t: &tok::Theme) -> El {
 }
 
 fn output_section(s: &State, t: &tok::Theme) -> El {
-    let mut root = col().key("output-section").w_full().gap(6.0);
+    let mut root = col().key("output-section").w_full().gap(8.0);
     let mut head = row()
         .key("output-head")
         .w_full()
@@ -1182,7 +1199,7 @@ fn confirm_overlay(s: &State, t: &tok::Theme) -> El {
         .w(420.0)
         .padding(16.0)
         .gap(8.0)
-        .radius(10.0)
+        .radius(6.0)
         .fill(panel())
         .border(1.0, t.card_border)
         .child(text(kind.title()).font(HEADING).color(t.text))
@@ -1194,7 +1211,7 @@ fn confirm_overlay(s: &State, t: &tok::Theme) -> El {
                 scope_text()
             })
             .font(BODY_T)
-            .color(if live_now { danger() } else { accent() })
+            .color(if live_now { danger_text() } else { accent_text() })
             .w_full()
             .wrap(),
         )
@@ -1240,7 +1257,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .gap(12.0)
+        .gap(8.0)
         .child(
             col()
                 .key("left-scroll")
@@ -1256,7 +1273,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
         .key("body")
         .w_full()
         .h_full()
-        .padding(12.0)
+        .padding(16.0)
         .gap(8.0)
         .fill(t.bg)
         .child(header(s, &t))
@@ -1279,14 +1296,15 @@ pub fn launch(settings: Settings) -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     // Compact relaxed default: the old-days small window feel (the
-    // legacy WinForms form was 560 wide). 600x540 by default, resizable
+    // legacy WinForms form was 560 wide). 600x640 by default (tall
+    // enough that Install ARC is visible without scrolling), resizable
     // down to 500x440; the Rune default feature set is used as-is.
     let spec = AppSpec {
         min_size: Some((500.0, 440.0)),
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::without_init("ArcInstaller", (600.0, 540.0), view)
+        ..AppSpec::without_init("ArcInstaller", (600.0, 640.0), view)
     };
     spec.with_state(State::new(settings))
         // Our own argv carries arc-installer flags (menu, --variant, ...);
@@ -1331,9 +1349,7 @@ mod tests {
         assert_eq!(projected.variant, "dark-grey");
         assert_eq!(projected.blue, -60);
         assert_eq!(projected.dark, -60);
-        // Fresh default stays Vanilla ARC.
         assert_eq!(project_settings(&Settings::default()).variant, "arc");
-        // Legacy alias canonicalizes.
         let mut legacy = Settings::default();
         legacy.variant = "symbolic".to_owned();
         legacy.blue = -20;
@@ -1435,7 +1451,6 @@ mod tests {
         // had the same reuse semantics (`set_texture` kept one
         // `TextureHandle` and called `set` on it).
         let mut st = State::new(Settings::default());
-        // Drive the first background load to completion.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while st.preview_key.is_none() {
             assert!(
@@ -1485,9 +1500,11 @@ mod tests {
     fn rune_variant_press_and_confirm_open_and_cancel() {
         use rune::{Env, Runtime};
         let state = State::new(Settings::default());
-        // Taller than the shipping 600x540 window so the Advanced toggle
+        // Taller than the shipping 600x640 window so the Advanced toggle
         // is inside the left scroll viewport for the pointer presses.
-        let mut rt = Runtime::new(state, view, (600.0, 720.0), Env::new(true, 2.0));
+        // (720px stopped being enough once buttons/gaps grew to the
+        // 16x10-padding / 8px-spacing sizing.)
+        let mut rt = Runtime::new(state, view, (600.0, 900.0), Env::new(true, 2.0));
         rt.frame(0.0);
         let press = |rt: &mut Runtime<State>, key: &str| {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
@@ -1506,7 +1523,6 @@ mod tests {
         rt.update(|s, _| s.pending = Some(ConfirmKind::Install));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.pending, Some(ConfirmKind::Install));
-        // The confirm card is present and inside the window when open.
         let card = rt.presented("confirm-card").expect("confirm card presented");
         assert!(card.0[0] >= 0.0 && card.0[2] <= 600.0, "card rect {card:?}");
         press(&mut rt, "confirm-cancel");

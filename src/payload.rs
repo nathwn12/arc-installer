@@ -178,10 +178,6 @@ pub fn stock_bytes(name: &str) -> Result<Vec<u8>> {
     std::fs::read(resources.join(name)).context("reading sandbox stock resources")
 }
 
-pub fn embedded_count() -> usize {
-    EMBEDDED_VARIANTS.len() * crate::NAMES.len()
-}
-
 /// Verify every embedded pack (and any sidecar packs present) reconstructs
 /// to an MZ image. Returns the number of packs verified.
 pub fn verify() -> Result<usize> {

@@ -360,7 +360,6 @@ pub fn entry() -> Result<()> {
         )
     }
 
-    // Build the action string passed to run(), including worker tokens.
     let mut run_action = action.clone();
     if action == "refresh-worker" || action == "worker" || action == "__refresh_worker" {
         let mut toks = Vec::new();
@@ -483,7 +482,6 @@ pub fn entry() -> Result<()> {
                 Ok(())
             } else {
                 if is_mutating(&action) {
-                    // sandbox mode unchanged
                 }
                 let base = sandbox.context("Specify --sandbox DIR")?;
                 // Reject accidental live paths in sandbox mode (existing guarantee).

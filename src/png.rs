@@ -132,7 +132,6 @@ pub fn decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         .read_to_end(&mut raw)
         .ok()?;
     if raw.len() < (row_bytes + 1) * h as usize { return None; }
-    // Unfilter.
     let mut rows: Vec<u8> = vec![0u8; row_bytes * h as usize];
     let mut prev_row: Vec<u8> = Vec::new();
     for y in 0..h as usize {
@@ -156,7 +155,6 @@ pub fn decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         }
         prev_row = dst.to_vec();
     }
-    // Expand to RGBA8.
     let mut out = vec![0u8; w as usize * h as usize * 4];
     let sample = |row: &[u8], px: usize, ch: usize| -> u32 {
         if depth == 16 {

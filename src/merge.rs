@@ -22,9 +22,7 @@ const MUI: &str = "MUI";
 const MAX_OPS_PER_SESSION: usize = 1200;
 const MAX_BYTES_PER_SESSION: usize = 8 * 1024 * 1024;
 
-// ---------------------------------------------------------------------------
 // Minimal PE + resource-directory reader (pure data, no LoadLibrary)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 struct Section {
@@ -132,7 +130,6 @@ struct ResEntry {
     data: Vec<u8>,
 }
 
-// returns (name, offsetToData, isSubdirectory)
 fn dir_entries(b: &[u8], base: usize, dir_off: u32) -> Result<Vec<(u32, u32, bool)>> {
     let off = base
         .checked_add(dir_off as usize)
@@ -217,9 +214,7 @@ fn read_resources(b: &[u8]) -> Result<Vec<ResEntry>> {
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------
 // RT_GROUP_ICON directory helpers
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 struct GrpEntry {
@@ -330,9 +325,7 @@ fn sort_rebuild_entries(entries: &[ResEntry]) -> Vec<&ResEntry> {
     decorated.into_iter().map(|x| x.1).collect()
 }
 
-// ---------------------------------------------------------------------------
 // Native Win32 resource updater (writes ONLY to a fresh output copy)
-// ---------------------------------------------------------------------------
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -450,9 +443,7 @@ fn apply_ops_mode(path: &Path, ops: &[Op], delete_existing_first: bool) -> Resul
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // Invariants (verified against the merged file on disk)
-// ---------------------------------------------------------------------------
 
 struct Plan {
     dest_group_names: HashSet<String>,
@@ -568,9 +559,7 @@ fn under_windows(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-// ---------------------------------------------------------------------------
 // Public API
-// ---------------------------------------------------------------------------
 
 /// Merge the theme's icon resources into a fresh copy of `original`.
 ///
@@ -824,9 +813,7 @@ pub fn merge(original: &Path, theme: &[u8], out: &Path, s: &crate::Settings) -> 
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // Preview: representative colorful large icon from imageres RT_ICON
-// ---------------------------------------------------------------------------
 
 fn decode_icon(data: &[u8]) -> Option<RgbaImage> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -1151,9 +1138,7 @@ pub fn transplant(stock: &[u8], overrides: &[(u32, String, u32, Vec<u8>)]) -> Re
     run
 }
 
-// ---------------------------------------------------------------------------
 // Focused tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

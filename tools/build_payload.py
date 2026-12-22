@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Build the diff-from-stock LZMA payload store for ArcInstaller.
 
-Embedded blob: assets/payload.xz (arc, dark-grey, arc-symbolic overrides)
-plus assets/payload_index.bin. Sidecars assets/pack-neutral-brown.xz and
-assets/pack-neutral-grey.xz use: u64le index_len || index || xz blob.
+Embedded blob: assets/payload.xz (all five variants: arc, dark-grey,
+arc-symbolic, neutral-brown, neutral-grey) plus assets/payload_index.bin.
+No sidecar files are committed: every variant ships embedded. (The exe
+still accepts an optional ArcInstaller-{variant}.pack.xz beside it for
+builds made without a variant embedded; this tool no longer writes any.)
 
 Index format: magic b'ARCX1', u32le count, entries
 {u8 variant_idx, u8 name_idx, u8 kind, u32le id, u32le lang, u64le off, u64le len}
@@ -153,12 +155,6 @@ def main():
     assert lzma.decompress(xz) == concat, "xz roundtrip mismatch"
     if len(xz) > 3500000:
         print("GATE FAIL: embedded xz over 3500000", file=sys.stderr); sys.exit(3)
-    for v in ["neutral-brown","neutral-grey"]:
-        items = collect([v]); sidx, sxz, sconcat = build(items)
-        out = ROOT/f"assets/pack-{v}.xz"
-        out.write_bytes(struct.pack("<Q", len(sidx)) + sidx + sxz)
-        assert lzma.decompress(sxz) == sconcat
-        print(f"sidecar-compat {v}: {len(items)} overrides, xz {len(sxz)}, file {out.stat().st_size}")
     print("OK")
 
 if __name__ == "__main__":

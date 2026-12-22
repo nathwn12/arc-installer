@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-22
+
 ### Changed
 
 - **Repo layout: one `scripts\` directory.** `apply.ps1`, `build.ps1`,
@@ -17,6 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`%ProgramData%\ArcIcons\apply.ps1`), `build.ps1` stages `scripts\*.ps1` to the
   payload root, and each script resolves `bin\` from the tool root, so the
   installed path and every installed command are unchanged.
+
+- **Slimmed repository and tidied the window.** The duplicate committed
+  sidecar packs `assets\pack-neutral-brown.xz` and
+  `assets\pack-neutral-grey.xz` (about 2.1 MB) are deleted: all five
+  variants already ship embedded in `assets\payload.xz`, and
+  `tools\build_payload.py` no longer regenerates sidecars. Locked
+  dependencies moved to the latest compatible versions. Banner and
+  narration comments were purged (why/invariant comments kept), the dead
+  `embedded_count()` helper was removed, Enter now confirms a pending
+  dialog (Esc cancels), the confirm card radius matches the 6px controls,
+  and the brightness slider target grew. Accent and danger colors now meet
+  WCAG AA with white text (5.51:1 and 5.68:1). The default window grew
+  to 600x640 so Install ARC is visible without scrolling, and status and
+  scope text uses lightened accent/danger text colors (6.21:1 and 6.01:1
+  on charcoal) instead of the fill colors.
 
 ## [1.0.0] — 2026-12-15
 
