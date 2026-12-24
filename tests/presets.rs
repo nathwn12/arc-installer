@@ -65,7 +65,9 @@ fn isolated_roundtrip() -> anyhow::Result<()> {
     use arc_installer::{live_paths, run};
     use sha2::{Digest, Sha256};
     use std::fs;
-    let sandbox = tempfile::tempdir_in(std::env::temp_dir().join("opencode"))?;
+    let base = std::env::temp_dir().join("opencode");
+    fs::create_dir_all(&base)?;
+    let sandbox = tempfile::tempdir_in(&base)?;
     let state = sandbox.path().join("state");
     let resources = sandbox.path().join("resources");
     fs::create_dir(&state)?;
@@ -97,7 +99,9 @@ fn isolated_roundtrip() -> anyhow::Result<()> {
 fn sandbox_button_actions_run_isolated() -> anyhow::Result<()> {
     use arc_installer::{live_paths, run};
     use std::fs;
-    let sandbox = tempfile::tempdir_in(std::env::temp_dir().join("opencode"))?;
+    let base = std::env::temp_dir().join("opencode");
+    fs::create_dir_all(&base)?;
+    let sandbox = tempfile::tempdir_in(&base)?;
     let state = sandbox.path().join("state");
     let resources = sandbox.path().join("resources");
     fs::create_dir(&state)?;
