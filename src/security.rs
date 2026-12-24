@@ -1,14 +1,5 @@
-//! Windows-native safe replacement for the three ARC `.dll.mun` payloads.
-//!
-//! Mirrors `bin/Set-BaselineSecurity.ps1` (the `apply`/`restore` path) without
 //! shelling out: privileges are enabled in-process, ownership/DACL are written
 //! with `NtSetSecurityObject`, hardlink siblings are enumerated with
-//! `FindFirstFileNameW`, and the live path is unlinked before the new file is
-//! copied so the component-store inode is never written through.
-//!
-//! `live = false` is the sandbox path: a lexical path check, link rejection and
-//! an atomic same-directory rename. `live = true` fails closed on any path it
-//! cannot prove safe and is never exercised by the unit tests.
 
 #![allow(dead_code)]
 
@@ -212,7 +203,6 @@ extern "system" {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Replace `src` at `dst`. Sandbox mode is an atomic same-directory rename
 /// that refuses links; live mode performs the measured
 /// take-ownership -> unlink -> copy -> restore-full-SDDL cycle.
 pub fn replace(src: &Path, dst: &Path, live: bool) -> Result<()> {
@@ -223,7 +213,6 @@ pub fn replace(src: &Path, dst: &Path, live: bool) -> Result<()> {
     }
 }
 
-/// Prove the live target directory is safe before any live mutation. Read-only:
 /// it never writes, elevates a process externally, or starts a shell.
 pub fn preflight(system: &Path) -> Result<()> {
     let given = lexical_absolute(system)?;
@@ -396,8 +385,6 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
 
     enable_live_privileges()?;
 
-    // Capture every survivor's descriptor BEFORE takeown: takeown touches the
-    // shared inode, so the WinSxS sibling is affected too.
     let targets = hardlink_targets(&dst)?;
     let canonical = strip_verbatim(&dst);
     let siblings: Vec<PathBuf> = targets
@@ -417,11 +404,6 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
     dir_guard.taken = true;
 
     set_sddl(&dst, TEMP_SDDL, false, TAKE_SECURITY)?;
-    // Rename-swap instead of unlink+copy: live .mun files carry the
-    // READONLY attribute, which makes DeleteFileW fail with access
-    // denied even as owner. Renaming the directory entry aside works
-    // (probed live on zipfldr), and the old inode stays reachable for
-    // rollback until the new copy is verified.
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -441,8 +423,6 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
     } == 0
     {
         let err = io::Error::last_os_error();
-        // The file still sits at dst under the TEMP descriptor; put its
-        // captured descriptor back before reporting (directory restore
         // runs via DirAclGuard Drop).
         let _ = set_sddl(&dst, &file_sddl, false, FULL_SECURITY);
         return Err(anyhow!(
@@ -487,10 +467,6 @@ fn replace_live(src: &Path, dst: &Path) -> Result<()> {
             verify_sddl(sibling, sddl)?;
         }
     }
-    // Best-effort cleanup of the swapped-aside previous inode, while the
-    // directory still carries the TEMP descriptor. It may still be mapped
-    // by shell processes; schedule deletion at reboot instead of failing
-    // a completed install.
     if let Ok(md) = fs::metadata(&old_path) {
         let mut perms = md.permissions();
         perms.set_readonly(false);
@@ -811,8 +787,6 @@ fn set_sddl(path: &Path, sddl: &str, is_dir: bool, security_info: u32) -> Result
             {
                 // Access denied opening WRITE_DAC on a TrustedInstaller-owned
                 // file. Mirror the OG takeown step: with SeTakeOwnershipPrivilege
-                // enabled, a WRITE_OWNER-only handle can still take ownership;
-                // then the combined open succeeds as the new owner.
                 let handle = open(WRITE_OWNER | READ_CONTROL).map_err(|e2| open_err(&e2))?;
                 let status = unsafe {
                     nt_set_security_object(handle, OWNER_SECURITY_INFORMATION, descriptor)
@@ -855,10 +829,7 @@ fn sddl_ace_set(sddl: &str) -> Vec<String> {
 }
 
 /// OG semantics (Restore-ArcIconsDirAcl): restoring a descriptor through
-/// NtSetSecurityObject rewrites inherited ACEs as explicit ones, so the
 /// SDDL string loses the auto-inherited control flag (D:PAI -> D:P) even
-/// when owner, group, and every ACE are identical. Compare owner/group
-/// exactly and the ACE set as a set; control flags are representation.
 fn sddl_owner_group(sddl: &str) -> &str {
     match sddl.find("D:") {
         Some(i) => &sddl[..i],
@@ -1244,8 +1215,6 @@ mod tests {
     #[test]
     fn sddl_compare_ignores_control_flag_representation() {
         // Baseline captured with auto-inherited DACL flag (D:PAI); after a
-        // restore round-trip inherited ACEs are explicit (D:P). Same
-        // owner/group/ACEs must verify equal (OG AceMatch semantics).
         let baseline = "O:S-1-5-21-1004G:S-1-5-80-1D:PAI(A;;FA;;;S-1-5-80-1)(A;;0x1200a9;;;SY)(A;OICIIO;GXGR;;;BU)";
         let restored = "O:S-1-5-21-1004G:S-1-5-80-1D:P(A;;FA;;;S-1-5-80-1)(A;;0x1200a9;;;SY)(A;OICIIO;GXGR;;;BU)";
         assert!(sddl_semantically_equal(restored, baseline));

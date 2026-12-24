@@ -1,11 +1,3 @@
-//! Refusal-path tests for the explicit live CLI.
-//!
-//! Every case here must bail (or, for the dry-run worker, fail shell-side
-//! verification) before any host mutation. No test completes a live
-//! install/apply/repair/refresh/uninstall on this host. The same file is
-//! compiled with and without `live-installer`: feature-off builds bail at
-//! `--live` parse time with "live installer feature disabled", feature-on
-//! builds bail at the entry guards named in each assertion.
 
 fn cli(args: &[String]) -> (bool, String) {
     let exe = std::path::PathBuf::from(env!("CARGO_BIN_EXE_ArcInstaller"));
@@ -92,9 +84,7 @@ fn live_equals_form_is_rejected() {
 
 #[test]
 fn refresh_worker_dry_run_does_not_demand_sandbox() {
-    // Format-valid SID that is not this token's SID: the live shell worker
     // must refuse on SID mismatch (or the feature-off build must refuse the
-    // live feature) instead of the old "Specify --sandbox DIR" bail, and
     // must not touch any cache or explorer.
     let dir = tempfile::tempdir().expect("tempdir");
     let receipt = dir.path().join("receipt.json").to_string_lossy().into_owned();

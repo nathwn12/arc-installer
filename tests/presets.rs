@@ -9,8 +9,6 @@ fn theme_imageres(variant: &str) -> anyhow::Result<Vec<u8>> {
 
 #[test]
 fn real_presets_and_controls() -> anyhow::Result<()> {
-    // Diff-store design: only 3 variants (9 packs) are embedded; neutral
-    // variants need a sidecar pack. Count reflects packs present.
     assert_eq!(payload::verify()?, 15);
     for variant in VARIANTS {
         let mut s = Settings {
@@ -78,8 +76,6 @@ fn isolated_roundtrip() -> anyhow::Result<()> {
     }
     let hashes = || NAMES.map(|name| Sha256::digest(fs::read(resources.join(name)).unwrap()));
     let original = hashes();
-    // Blue adjustments are an explicit arc-preset scenario on the fresh
-    // arc default.
     let mut s = Settings {
         variant: "arc".into(),
         ..Default::default()
@@ -118,8 +114,6 @@ fn sandbox_button_actions_run_isolated() -> anyhow::Result<()> {
         blue: -60,
         dark: -60,
     };
-    // Every GUI sandbox action must reach the real engine and succeed in
-    // isolation (merge builds the stage apply/repair need).
     for action in [
         "install",
         "merge",
@@ -160,8 +154,6 @@ fn five_canonical_presets_are_loadable() -> anyhow::Result<()> {
             "Empty preview: {variant}"
         );
     }
-    // Neutrals are embedded too: every variant yields a non-empty preview
-    // with no sidecar beside the exe.
     assert_eq!(payload::EMBEDDED_VARIANTS, VARIANTS);
     for variant in VARIANTS {
         let preview = merge::preview(&theme_imageres(variant)?)?;
@@ -181,7 +173,6 @@ fn symbolic_alias_maps_to_canonical_id() -> anyhow::Result<()> {
 
 #[test]
 fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
-    // Fresh: Vanilla ARC with zero adjustments.
     let fresh = resolve_settings(&Options::default(), None)?;
     assert_eq!(
         fresh,
@@ -192,7 +183,6 @@ fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
         }
     );
 
-    // Unspecified options reuse the recorded Rust sandbox variant + sliders.
     let recorded = Settings {
         variant: "arc-symbolic".into(),
         blue: 24,
@@ -203,7 +193,6 @@ fn settings_precedence_explicit_recorded_fresh() -> anyhow::Result<()> {
         recorded
     );
 
-    // Explicit options win, per field, and the alias canonicalizes.
     let explicit = Options {
         variant: Some("symbolic".into()),
         blue: Some(7),
@@ -258,8 +247,6 @@ fn cli_selftest_and_help_expose_canonical_presets() -> anyhow::Result<()> {
         .output()?;
     assert!(selftest.status.success(), "{selftest:?}");
     let out = String::from_utf8_lossy(&selftest.stdout);
-    // 9 embedded packs (3 variants x 3 names), 3 previews: neutral packs
-    // are sidecars and are absent beside the test exe by design.
     assert!(out.contains("15 verified resources, 5 previews"), "{out}");
 
     let help = std::process::Command::new(&exe).arg("--help").output()?;

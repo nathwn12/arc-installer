@@ -1,37 +1,3 @@
-<#
-.SYNOPSIS
-  Fetch the ARC icon packs from upstream and build the local theme tree.
-
-.DESCRIPTION
-  ArcInstaller's payload embeds the ARC icon packs, which are niivu's work
-  (https://github.com/niivu/resource-redirect-icon-themes). They are NOT
-  redistributed in this repository, so the build fetches them here and verifies
-  every archive against a pinned SHA-256 before extracting anything.
-
-  Arc Dark Grey is not published upstream. It is derived on this machine from
-  Arc Neutral Grey by bin\Recolor-IconTheme.ps1 - an RGB multiply with k = 0.55
-  and a per-GROUP mean-luminance floor of 64 (one kEff per RT_GROUP_ICON across
-  all its sizes) - so the four base variants are fetched and this one is
-  generated. See docs\arc-dark-grey-variant.md.
-
-  Resulting layout, all under .\theme:
-
-    Windhawk Resources\     <- ARC.zip                  (the base variant)
-    Extra\Preview.png       <- ARC.zip
-    theme.ini               <- ARC.zip
-    ARC Symbolic\           <- ARC Symbolic.zip        (official symbolic set)
-    Arc Neutral Brown\      <- arc-neutral brown.zip
-    Arc Neutral Grey\       <- arc-neutral grey.zip
-    Arc Dark Grey\          <- generated here from Arc Neutral Grey
-
-  Re-running is cheap: an archive already on disk with the right hash is reused.
-
-.PARAMETER Force
-  Re-download even when a verified archive is already cached.
-
-.EXAMPLE
-  pwsh -File .\scripts\fetch-theme.ps1
-#>
 [CmdletBinding()]
 param([switch]$Force)
 

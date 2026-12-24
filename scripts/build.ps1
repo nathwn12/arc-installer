@@ -1,22 +1,3 @@
-<#
-.SYNOPSIS
-  Build ArcInstaller.exe - stage the tooling + theme, embed payload.zip, compile the winexe.
-
-.DESCRIPTION
-  Stages every file the installer ships, zips them to staging\payload.zip, and
-  compiles the single-file winexe with payload.zip embedded as a resource.
-
-  -Root defaults to the repository root (the parent of this script's directory,
-  which holds the entry points at the root, scripts\, bin\, docs\ and theme\).
-  Point it at another tree with the same layout to build from there.
-
-  Run this from Windows PowerShell 5.1: csc argument quoting on PowerShell 7
-  mangles the /resource: path.
-
-.PARAMETER Root
-  The tree to stage from. Defaults to the parent of the directory holding this
-  script.
-#>
 [CmdletBinding()]
 param([string]$Root)
 

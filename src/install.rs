@@ -1,9 +1,3 @@
-//! Transaction engine for the pure-Rust ARC icon-theme installer.
-//!
-//! This module owns the whole state machine and never shells out to the legacy
-//! PowerShell tooling. It mutates only the caller-supplied `root` and `system`
-//! directories; it never starts explorer, registers tasks, or touches the live
-//! host paths unless the caller explicitly passes them together with `live`.
 
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
@@ -36,11 +30,8 @@ fn build_seq() -> String {
     )
 }
 
-// On-disk truth files. A marker (`engine`/`version`) makes legacy state
 // fail closed instead of being interpreted as ours.
 
-/// Variant and adjustments recorded by an earlier Rust sandbox run.
-/// Foreign, legacy or invalid state is treated as "nothing recorded".
 pub fn recorded_settings(root: &Path) -> Option<crate::Settings> {
     if let Some(state) = load_state(root).ok().flatten() {
         let (blue, dark) = load_installed(root)
@@ -54,7 +45,6 @@ pub fn recorded_settings(root: &Path) -> Option<crate::Settings> {
         .canonical()
         .ok();
     }
-    // A 'merge' run records the manifest before any state.json exists.
     let inst = load_installed(root).ok()?;
     crate::Settings {
         variant: inst.variant,
@@ -263,10 +253,6 @@ fn backup_once(root: &Path, rel: &str, backup_rel: &str) -> Result<()> {
     Ok(())
 }
 
-/// Migrate predecessor (PowerShell-era) truth files to the current format.
-/// Legacy bytes are kept in a `*.legacy-backup.json` copy (never overwritten);
-/// every synthesized file is validated through its normal loader before any
-/// write, and a second run is a no-op.
 fn migrate_legacy(root: &Path) -> Result<String> {
     let mut notes = Vec::new();
     let has_engine = |rel: &str| -> bool {
@@ -602,7 +588,6 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_outcome
 }
 
-// Path confinement and hashing.
 
 fn lex_normalize(p: &Path) -> Result<PathBuf> {
     let abs = if p.is_absolute() {
@@ -741,7 +726,6 @@ fn hash_eq(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-// Lock, journal, live classification.
 
 struct LockGuard {
     path: PathBuf,
@@ -855,7 +839,6 @@ fn live_path(system: &Path, name: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
-// Immutable-original capture and stage build.
 
 fn mark_readonly(path: &Path) {
     if let Ok(md) = fs::metadata(path) {
@@ -914,15 +897,6 @@ fn capture_originals(root: &Path, system: &Path) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// Adopt a changed live stock file as the new pristine original.
-///
-/// Windows updates routinely replace the .mun payloads, which makes the
-/// live hash differ from both recorded hashes (class `unknown`) and used
-/// to brick every action with no in-engine remedy. Re-capture is the
-/// safe form of that remedy: the live bytes must still parse and accept
-/// the theme transplant, the previous backup is preserved beside the new
-/// one (never overwritten or deleted), and the originals manifest moves
-/// to the new hash so build/apply/verify all see one consistent record.
 fn recapture_stock_file(
     root: &Path,
     system: &Path,
@@ -932,9 +906,6 @@ fn recapture_stock_file(
     let dst = live_path(system, name)?;
     let bytes = fs::read(&dst)
         .with_context(|| format!("re-capturing {}: reading live stock file", name))?;
-    // Structural proof the bytes are still a stock PE this engine can
-    // transplant onto. arc is always embedded, so it serves as the
-    // probe regardless of the variant being installed.
     let themed = crate::payload::theme_pe("arc", name, &bytes)
         .with_context(|| format!("re-capturing {}: live file is not a usable stock PE", name))?;
     if themed.is_empty() {
@@ -1056,10 +1027,6 @@ fn build_stage_job(root: &Path, s: &crate::Settings, job: Option<&crate::Job>) -
         "ARC-INSTALLER-MERGE: variant={} blue={} dark={} (staged separately)",
         s.variant, s.blue, s.dark
     )];
-    // Cooperative cancel is checked only here, during the build: the
-    // stage and manifest written so far live in fresh `.build-<seq>`
-    // directories that nothing points at yet, so aborting (and removing
-    // them) leaves the previous stage and manifest authoritative.
     let cancelled = |stage_dir: &Path, manifest_rel: &str| -> Result<()> {
         if job.map(|j| j.is_cancelled()).unwrap_or(false) {
             let _ = fs::remove_dir_all(stage_dir);
@@ -1160,7 +1127,6 @@ fn validate_variant(v: &str) -> Result<()> {
     Ok(())
 }
 
-// State writes and consistency helpers.
 
 fn write_state(
     root: &Path,
@@ -1277,7 +1243,6 @@ fn abort_with_rollback(
     )
 }
 
-// Mutating transactions.
 
 fn apply_merged(root: &Path, system: &Path, live: bool) -> Result<String> {
     let orig = load_orig(root)?;
@@ -1490,7 +1455,6 @@ fn restore_originals(root: &Path, system: &Path, live: bool, verb: &str) -> Resu
     Ok(lines.join("\n"))
 }
 
-// Read-only verification and status.
 
 fn verify_check(root: &Path, system: &Path) -> Result<String> {
     let orig = load_orig(root)?;
@@ -1633,7 +1597,6 @@ fn verify_check(root: &Path, system: &Path) -> Result<String> {
     }
 }
 
-// Action dispatch.
 
 fn action_install(
     root: &Path,
@@ -1663,8 +1626,6 @@ fn action_install(
         let old_inst = load_installed(&root)?;
         let mut need_restore =
             recorded_variant != s.variant || old_inst.blue != s.blue || old_inst.dark != s.dark;
-        // Classify and restore while the OLD manifest is still authoritative:
-        // it is the only record of the merged hashes currently on disk.
         for idx in 0..orig.files.len() {
             let e = orig.files[idx].clone();
             let dst = live_path(&system, &e.name)?;
@@ -1675,10 +1636,6 @@ fn action_install(
                 .map(|f| f.merged_sha256.clone());
             let class = Live::read(&dst).class(&e.sha256, merged.as_deref());
             match class {
-                // A Windows update replaced the stock file. Adopt the new
-                // stock bytes as the pristine original (previous backup
-                // preserved) and continue; build_stage then merges the
-                // theme onto the new stock instead of the stale record.
                 "unknown" => {
                     out.push(recapture_stock_file(&root, &system, &mut orig, &e.name)?);
                 }
@@ -1699,9 +1656,6 @@ fn action_install(
         if need_restore {
             out.push(restore_originals(&root, &system, live, "restore")?);
         }
-        // build_stage writes to a fresh stage and manifest, then promotes them
-        // only after full validation; an earlier build failure leaves the old
-        // known hashes and stage intact.
         out.push(build_stage_job(&root, s, job)?);
         if let Some(j) = job {
             j.report("Applying built theme files...".to_owned());
@@ -1780,8 +1734,6 @@ fn action_repair(root: &Path, system: &Path, live: bool) -> Result<String> {
 fn action_status(root: &Path, system: &Path, s: &crate::Settings, live: bool) -> Result<String> {
     let (root, system) = validate_paths(root, system, live)?;
     let state = load_state(&root)?;
-    // Truth files are parsed, not swallowed: a corrupt manifest is a failure,
-    // while a sandbox with no truth files at all is truthfully "not installed".
     let inst = if root.join(INSTALLED).is_file() {
         Some(load_installed(&root)?)
     } else {
@@ -1918,8 +1870,6 @@ pub fn run_job(
     }
 }
 
-// Focused tests. These exercise the read-only and drift-guard paths with
-// hand-crafted truth files, so they depend on no other leaf implementation.
 
 #[cfg(test)]
 mod tests {
@@ -1971,9 +1921,7 @@ mod tests {
         let mut orig_files = Vec::new();
         let mut inst_files = Vec::new();
         for name in crate::NAMES {
-            // Real PE payloads: merge::merge parses RT_ICON/RT_GROUP_ICON and
             // refuses fake bytes. Reconstructed from the embedded diff-store
-            // over this host's pinned stock bytes via payload::theme_pe.
             let stock = crate::payload::stock_bytes(name).unwrap();
             let original = crate::payload::theme_pe("dark-grey", name, &stock).unwrap();
             let merged = crate::payload::theme_pe("arc", name, &stock).unwrap();
@@ -2163,7 +2111,6 @@ mod tests {
         )
         .unwrap();
 
-        // Predecessor installed-manifest.json carries a UTF-8 BOM.
         let inst_bom = format!(
             "\u{feff}{}",
             fs::read_to_string(sb.root.join(INSTALLED)).unwrap()
@@ -2529,7 +2476,6 @@ mod tests {
     #[test]
     fn legacy_entries_are_validated_before_migration() {
         let h = sha256_hex(b"x");
-        // state: non-hex live hash rejected
         {
             let sb = Sandbox::new();
             let files: Vec<String> = crate::NAMES
@@ -2545,7 +2491,6 @@ mod tests {
             assert!(migrate_legacy(&sb.root).is_err());
             sb.cleanup();
         }
-        // originals: escaping source rejected
         {
             let sb = Sandbox::new();
             fs::create_dir_all(sb.root.join(ORIGINALS)).unwrap();
@@ -2566,7 +2511,6 @@ mod tests {
             assert!(load_orig(&sb.root).is_err());
             sb.cleanup();
         }
-        // installed: escaping stage rejected
         {
             let sb = Sandbox::new();
             let files: Vec<String> = crate::NAMES
@@ -2599,11 +2543,6 @@ mod tests {
     #[test]
     fn install_recaptures_changed_stock_and_completes() {
         let (sb, settings) = seed();
-        // Simulate a Windows update replacing one stock file: the live
-        // bytes become a different valid PE (another theme over the same
-        // stock), so the hash matches neither recorded original nor merge.
-        // imageres is the file whose themes actually differ; zipfldr's
-        // overrides are identical across variants, so it cannot drift here.
         let name = "imageres.dll.mun";
         let stock = crate::payload::stock_bytes(name).unwrap();
         let updated_stock = crate::payload::theme_pe("arc-symbolic", name, &stock).unwrap();
@@ -2621,8 +2560,6 @@ mod tests {
 
         let out = action_install(&sb.root, &sb.system, &settings, false, None).unwrap();
         assert!(out.contains("re-capture"), "{}", out);
-        // The originals record adopted the new stock hash, and the previous
-        // backup bytes survive under the preservation name.
         let orig = load_orig(&sb.root).unwrap();
         assert_eq!(
             orig.files.iter().find(|f| f.name == name).unwrap().sha256,
@@ -2640,7 +2577,6 @@ mod tests {
                     .starts_with(&format!("{}.pre-recapture-", name))
             });
         assert!(preserved, "previous stock backup must be preserved");
-        // And the install now verifies clean against the new record.
         assert!(verify_check(&sb.root, &sb.system).is_ok());
         sb.cleanup();
     }

@@ -1,7 +1,3 @@
-//! Hand-rolled PNG decode (non-interlaced) + filter-0 encode on flate2.
-//! Supports color types 0 (gray), 2 (RGB), 3 (palette), 4 (gray+alpha),
-//! 6 (RGBA) at bit depths 1/2/4/8 (16-bit truncates to 8). Interlaced
-//! images return None so callers try the next icon.
 
 use anyhow::{bail, Result};
 use std::io::Read;
@@ -31,7 +27,6 @@ fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-/// Encode RGBA8 as PNG (filter 0 per row, zlib via flate2).
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
     if rgba.len() != width as usize * height as usize * 4 {
         bail!("PNG encode size mismatch");
@@ -80,7 +75,6 @@ fn scale_sample(v: u32, depth: u32) -> u8 {
     }
 }
 
-/// Decode PNG to RGBA8. Returns None for interlaced/unsupported images.
 pub fn decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
         return None;
@@ -225,9 +219,7 @@ mod tests {
     #[test]
     fn decode_rejects_interlaced() {
         let mut png = encode(1, 1, &[9, 8, 7, 255]).unwrap();
-        // IHDR is first chunk: data starts at 8+4+4=16, interlace byte at +12
         png[16 + 12] = 1;
-        // fix CRC not needed: our decoder ignores CRC bytes
         assert!(decode(&png).is_none());
     }
     #[allow(dead_code)]

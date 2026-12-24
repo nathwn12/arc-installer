@@ -1,12 +1,4 @@
 ﻿//! PE RT_ICON / RT_GROUP_ICON merge for the ARC icon theme.
-//!
-//! Faithful port of `bin/Merge-IconTheme.ps1` to native Rust. Resources are
-//! read by parsing the PE resource directory directly from bytes: no DLL is
-//! ever loaded or executed. The merged file is written by applying the native
-//! Win32 resource updater to a fresh copy of the original, so every non-icon
-//! resource (MUI, version, string, ...) is preserved verbatim.
-//!
-//! Safety: `merge` never mutates the original or the theme bytes; it writes a
 //! new output file and refuses paths under the live Windows directory.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -22,7 +14,6 @@ const MUI: &str = "MUI";
 const MAX_OPS_PER_SESSION: usize = 1200;
 const MAX_BYTES_PER_SESSION: usize = 8 * 1024 * 1024;
 
-// Minimal PE + resource-directory reader (pure data, no LoadLibrary)
 
 #[derive(Clone, Copy, Debug)]
 struct Section {
@@ -145,9 +136,6 @@ fn dir_entries(b: &[u8], base: usize, dir_off: u32) -> Result<Vec<(u32, u32, boo
         let e = off + 16 + i * 8;
         let name = rd_u32(b, e)?;
         let od = rd_u32(b, e + 4)?;
-        // IMAGE_RESOURCE_DIRECTORY_ENTRY.OffsetToData: bit 31 set => offset
-        // to a subdirectory (relative to the resource base); clear => offset
-        // to an IMAGE_RESOURCE_DATA_ENTRY.
         out.push((name, od, od & 0x8000_0000 != 0));
     }
     Ok(out)
@@ -214,7 +202,6 @@ fn read_resources(b: &[u8]) -> Result<Vec<ResEntry>> {
     Ok(out)
 }
 
-// RT_GROUP_ICON directory helpers
 
 #[derive(Clone, Copy, Debug)]
 struct GrpEntry {
@@ -325,7 +312,6 @@ fn sort_rebuild_entries(entries: &[ResEntry]) -> Vec<&ResEntry> {
     decorated.into_iter().map(|x| x.1).collect()
 }
 
-// Native Win32 resource updater (writes ONLY to a fresh output copy)
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -443,7 +429,6 @@ fn apply_ops_mode(path: &Path, ops: &[Op], delete_existing_first: bool) -> Resul
     Ok(())
 }
 
-// Invariants (verified against the merged file on disk)
 
 struct Plan {
     dest_group_names: HashSet<String>,
@@ -481,7 +466,6 @@ fn verify(merged: &[u8], dest_res: &[ResEntry], plan: &Plan) -> Result<()> {
         }
     }
 
-    // group-superset
     let missing: Vec<&String> = plan
         .dest_group_names
         .iter()
@@ -491,7 +475,6 @@ fn verify(merged: &[u8], dest_res: &[ResEntry], plan: &Plan) -> Result<()> {
         bail!("invariant group-superset FAIL: missing {missing:?}");
     }
 
-    // original-groups-preserved: stock groups byte-identical
     let dest_groups: HashMap<String, &[u8]> = dest_res
         .iter()
         .filter(|e| e.type_form == RT_GROUP_ICON)
@@ -510,7 +493,6 @@ fn verify(merged: &[u8], dest_res: &[ResEntry], plan: &Plan) -> Result<()> {
         bail!("invariant original-groups-preserved FAIL: {bad:?}");
     }
 
-    // theme-groups-identical: each theme group matches the recolor+remap plan
     let mut bad = Vec::new();
     for (n, expected) in &plan.expected_groups {
         if mgroups.get(n).map(|m| m.0.as_slice()) != Some(expected.as_slice()) {
@@ -521,7 +503,6 @@ fn verify(merged: &[u8], dest_res: &[ResEntry], plan: &Plan) -> Result<()> {
         bail!("invariant theme-groups-identical FAIL: {bad:?}");
     }
 
-    // stock-group-sizes: non-theme group directory entries declare actual icon length
     let mut checked = 0usize;
     let mut size_bad = Vec::new();
     for (n, (data, lang)) in &mgroups {
@@ -542,7 +523,6 @@ fn verify(merged: &[u8], dest_res: &[ResEntry], plan: &Plan) -> Result<()> {
         bail!("invariant stock-group-sizes FAIL ({checked} checked): {size_bad:?}");
     }
 
-    // nonicon preservation: every stock non-icon resource survives unchanged
     let dn = nonicon_map(dest_res);
     let mn = nonicon_map(&mres);
     if dn != mn {
@@ -559,17 +539,7 @@ fn under_windows(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-// Public API
 
-/// Merge the theme's icon resources into a fresh copy of `original`.
-///
-/// `theme` is the raw `.dll.mun` payload bytes; `original` is the pristine
-/// stock payload. Each theme `RT_ICON` is passed through
-/// `crate::color::recolor`, and the corresponding `RT_GROUP_ICON` directory
-/// entries have their declared icon lengths refreshed. Icon ordinals that
-/// collide with icons referenced by preserved stock groups are remapped to
-/// fresh unused ordinals. Every non-icon resource is preserved verbatim.
-/// Writes only `out` (a new file); all invariants are verified before return.
 pub fn merge(original: &Path, theme: &[u8], out: &Path, s: &crate::Settings) -> Result<()> {
     merge_job(original, theme, out, s, None)
 }
@@ -623,7 +593,6 @@ pub fn merge_job(
         theme_groups.iter().map(|e| e.name_form.clone()).collect();
 
     // Fail closed: an empty parse (or a theme with no icons/groups) would
-    // otherwise write an unchanged copy and report success.
     if dest_res.is_empty() {
         bail!("original {} has no resources", original.display());
     }
@@ -635,8 +604,6 @@ pub fn merge_job(
         );
     }
 
-    // Icons referenced by stock groups that we keep: their ordinals may not be
-    // overwritten by a differently-sized theme icon.
     let mut protected: HashSet<u32> = HashSet::new();
     for (n, data) in &dest_groups {
         if theme_group_names.contains(n) {
@@ -661,9 +628,6 @@ pub fn merge_job(
     }
     let mut max_used = used.iter().copied().max().unwrap_or(0);
 
-    // Recolor every theme icon once, then derive the group directory sizes.
-    // This is the long CPU stretch of a build, so the cooperative cancel
-    // flag is checked here (output still goes only to the stage path).
     let mut recolored: HashMap<usize, Vec<u8>> = HashMap::new();
     let icon_total = theme_icons.len();
     for (i, e) in theme_icons.iter().enumerate() {
@@ -730,8 +694,6 @@ pub fn merge_job(
         expected_groups.insert(ge.name_form.clone(), data);
     }
 
-    // Theme overlay keyed by *final* resource name: remapped icons land under a
-    // fresh ordinal so a preserved stock icon keeps its own ID.
     let mut overlay: HashMap<String, Op> = HashMap::new();
     for (i, e) in theme_icons.iter().enumerate() {
         let name_form = if e.name_is_int {
@@ -837,7 +799,6 @@ pub fn merge_job(
     Ok(())
 }
 
-// Preview: representative colorful large icon from imageres RT_ICON
 
 fn decode_icon(data: &[u8]) -> Option<RgbaImage> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -847,7 +808,6 @@ fn decode_icon(data: &[u8]) -> Option<RgbaImage> {
     decode_dib(data)
 }
 
-/// Direct BITMAPINFOHEADER DIB decode (icon XOR + AND mask layout).
 fn decode_dib(b: &[u8]) -> Option<RgbaImage> {
     if b.len() < 40 {
         return None;
@@ -866,8 +826,6 @@ fn decode_dib(b: &[u8]) -> Option<RgbaImage> {
     }
     let w = width as usize;
     let abs_h = raw_h.unsigned_abs() as usize;
-    // Icon DIBs store height = 2*actual (XOR+AND). Prefer that reading when
-    // the buffer is large enough; else treat abs_h as the actual height.
     let pal_count = if bpp <= 8 {
         if clr_used > 0 { clr_used } else { 1usize << bpp }
     } else {
@@ -879,7 +837,6 @@ fn decode_dib(b: &[u8]) -> Option<RgbaImage> {
     let pick = |h: usize| -> Option<(usize, Option<usize>)> {
         let need = pix_off.checked_add(stride.checked_mul(h)?)?;
         if need <= b.len() {
-            // Mask present when the remaining bytes cover h mask rows.
             let m = if need + mask_stride * h <= b.len() { Some(need) } else { None };
             Some((h, m))
         } else {
@@ -897,7 +854,6 @@ fn decode_dib(b: &[u8]) -> Option<RgbaImage> {
     let bottom_up = raw_h > 0;
     let masked_bit = |x: usize, y: usize| -> bool {
         let Some(m) = mask_off else { return false };
-        // AND-mask rows are stored in file order (bottom-up with XOR data).
         let my = if bottom_up { h - 1 - y } else { y };
         let i = m + my * mask_stride + (x >> 3);
         i < b.len() && ((b[i] >> (7 - (x & 7))) & 1) == 1
@@ -951,8 +907,6 @@ fn decode_dib(b: &[u8]) -> Option<RgbaImage> {
             px[o + 3] = a;
         }
     }
-    // The AND mask always wins: masked pixels are transparent even when
-    // the 32bpp XOR alpha byte is nonzero there.
     if mask_off.is_some() {
         for y in 0..h {
             for x in 0..w {
@@ -972,10 +926,6 @@ fn decode_dib(b: &[u8]) -> Option<RgbaImage> {
     Some(RgbaImage::new(w as u32, h as u32, px))
 }
 
-/// Select the preview icon deterministically: the ARC folder group (`#3`)
-/// first, including every member size, with the largest decodable member
-/// winning. Other themes with no `#3` group fall back to the lowest integer
-/// group, then named groups in lexical order. No DLL is loaded or executed.
 fn select_preview_icon(theme: &[u8]) -> Result<(String, u16, RgbaImage)> {
     let res = read_resources(theme).context("parsing theme resources for preview")?;
     let mut icons: HashMap<String, Vec<(u16, &[u8])>> = HashMap::new();
@@ -992,7 +942,6 @@ fn select_preview_icon(theme: &[u8]) -> Result<(String, u16, RgbaImage)> {
     if groups.is_empty() {
         bail!("no RT_GROUP_ICON found in theme payload");
     }
-    // #3 is the folder group in the pinned blue and dark-grey payloads.
     groups.sort_by_key(|e| {
         let preferred = if e.name_form == "#3" { 0 } else { 1 };
         let kind = if e.name_is_int { 0 } else { 1 };
@@ -1034,13 +983,10 @@ fn select_preview_icon(theme: &[u8]) -> Result<(String, u16, RgbaImage)> {
     bail!("no decodable RT_ICON found in a theme group");
 }
 
-/// Preview the representative ARC folder icon (group `#3`, largest member)
-/// as RGBA. No DLL is loaded or executed.
 pub fn preview(theme: &[u8]) -> Result<RgbaImage> {
     Ok(select_preview_icon(theme)?.2)
 }
 
-/// Crate-local RGBA8 image (replaces RgbaImage).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RgbaImage {
     pub w: u32,
@@ -1064,9 +1010,6 @@ impl RgbaImage {
     }
 }
 
-/// Apply resource overrides onto a copy of `stock` bytes; returns the new
-/// PE bytes. Each override is (kind 3=RT_ICON|14=RT_GROUP_ICON, name_form
-/// ("#22" or a named resource), lang, data).
 pub fn transplant(stock: &[u8], overrides: &[(u32, String, u32, Vec<u8>)]) -> Result<Vec<u8>> {
     if overrides.is_empty() {
         return Ok(stock.to_vec());
@@ -1099,9 +1042,6 @@ pub fn transplant(stock: &[u8], overrides: &[(u32, String, u32, Vec<u8>)]) -> Re
         .collect();
     let run = (|| -> Result<Vec<u8>> {
         fs::write(&path, stock).context("writing transplant stock copy")?;
-        // In-place UpdateResource on stock MUI packages fails, so rebuild
-        // the way merge() does: every stock resource (overrides applied)
-        // is rewritten in a delete-existing first session.
         let stock_res = read_resources(stock).context("parsing stock for transplant")?;
         let mut ov_map: HashMap<String, Vec<u8>> = HashMap::new();
         for (kind, name_form, lang, data) in overrides {
@@ -1140,7 +1080,6 @@ pub fn transplant(stock: &[u8], overrides: &[(u32, String, u32, Vec<u8>)]) -> Re
                 lang: e.lang,
                 data,
             };
-            // Mirror merge(): MUI resources ride in a trailing group.
             if e.type_form == MUI {
                 mui_ops.push(built);
             } else {
@@ -1162,7 +1101,6 @@ pub fn transplant(stock: &[u8], overrides: &[(u32, String, u32, Vec<u8>)]) -> Re
     run
 }
 
-// Focused tests
 
 #[cfg(test)]
 mod tests {
@@ -1237,7 +1175,6 @@ mod tests {
 
     #[test]
     fn real_theme_resources_and_preview() {
-        // Uses the checked-out theme when present; otherwise nothing to assert.
         let root = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
         let p = std::path::Path::new(&root).join("theme/Windhawk Resources/imageres.dll");
         let Ok(theme) = fs::read(&p) else { return };
@@ -1285,8 +1222,6 @@ mod tests {
     #[test]
     fn preview_uses_arc_folder_group_on_actual_payloads() {
         let root = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
-        // Pinned payloads: group #3 is the folder, and its 256px member is the
-        // largest. Blue uses icon #22 (PNG); dark-grey uses #26 (DIB).
         for (sub, expected_icon) in [
             ("Windhawk Resources", 22u16),
             ("Arc Dark Grey/Windhawk Resources", 26u16),

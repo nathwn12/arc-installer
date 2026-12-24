@@ -31,4 +31,4 @@ ArcInstaller puts the ARC icon theme on Windows 10/11 x64 by replacing three mer
 ## Docs
 
 - `README.md` is user-facing and ends in the house footer; leave the footer alone. It documents the Rust exe only.
-- `docs\REPAIR-MANUAL.md` is the measured mechanism and recovery ladder; `docs\WHERE-IT-LIVES.md` maps the install root; `docs\arc-dark-grey-variant.md` is the recolor proof. Some manual sections still describe the OG PowerShell commands — update them when you touch the mechanism they describe.
+- `docs\REPAIR-MANUAL.md` is the measured mechanism and recovery ladder; `docs\WHERE-IT-LIVES.md` maps the install root. Some manual sections still describe the OG PowerShell commands — update them when you touch the mechanism they describe.

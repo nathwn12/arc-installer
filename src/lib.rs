@@ -19,7 +19,6 @@ pub const VARIANTS: [&str; 5] = [
     "neutral-grey",
 ];
 
-/// Canonical preset ids. `symbolic` is a legacy alias for `arc-symbolic`.
 pub fn canonical_variant(variant: &str) -> Result<String> {
     let lowered = variant.trim().to_ascii_lowercase();
     let v = lowered.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
@@ -33,7 +32,6 @@ pub fn canonical_variant(variant: &str) -> Result<String> {
     bail!("Unknown preset: {variant}")
 }
 
-/// Explicit CLI options, recorded sandbox settings, and fresh defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     pub variant: Option<String>,
@@ -41,8 +39,6 @@ pub struct Options {
     pub dark: Option<i16>,
 }
 
-/// Explicit options win over recorded sandbox settings; a fresh run is
-/// arc (Vanilla ARC) with zero adjustments.
 pub fn resolve_settings(options: &Options, recorded: Option<&Settings>) -> Result<Settings> {
     let mut s = match recorded {
         Some(r) => {
@@ -112,13 +108,8 @@ pub fn live_paths() -> (PathBuf, PathBuf) {
         PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("SystemResources"),
     )
 }
-/// Error text for a user-cancelled build. Cooperative only: workers
-/// check the flag at safe points (the theme build, before anything is
-/// promoted or applied), never mid-write.
 pub const CANCELLED: &str = "cancelled by user";
 
-/// Cooperative progress + cancel handle for GUI workers. CLI paths pass
-/// `None`. `report` sends a status line and wakes the UI poll loop.
 pub struct Job {
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub progress: Option<std::sync::mpsc::Sender<String>>,
@@ -183,11 +174,6 @@ pub fn run_job(
         }
         "install" | "apply" | "merge" | "repair" | "uninstall" | "revert" | "verify" | "status" => {
             let out = install::run_job(action_head, &s, root, system, live, job)?;
-            // One click must be the whole job: after a LIVE file change,
-            // refresh the shell icon cache and restart Explorer so the new
-            // icons show immediately, with no second button to press. A
-            // refresh failure is reported in the output but never turns a
-            // verified install into a failure.
             let changed_live = live
                 && matches!(
                     action_head,
@@ -215,9 +201,6 @@ fn launch_gui(settings: Settings) -> Result<()> {
     result
 }
 
-/// Windows-subsystem build: attach to the parent console only when this
-/// process inherited no valid stdout handle (double-clicked with args).
-/// Pipe/console inheritance is left untouched so println! keeps working.
 fn attach_console_if_needed() {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Console::{
@@ -244,8 +227,6 @@ pub fn entry() -> Result<()> {
         attach_console_if_needed();
     }
     let Some(action) = argv.first().cloned() else {
-        // Seed the GUI panel from the live recorded install so the
-        // brightness slider starts where it currently points.
         let seeded = match recorded_settings(&live_paths().0) {
             Some(rec) => {
                 let v = if rec.dark != 0 { rec.dark } else { rec.blue };
@@ -496,7 +477,6 @@ pub fn entry() -> Result<()> {
                     bail!("--dry-run is not supported for live mutating actions");
                 }
                 let (live_root, live_system) = live_paths();
-                // Path proof before touching live paths.
                 crate::security::preflight(&live_system)?;
                 let result = run(&run_action, &s, &live_root, &live_system, true)?;
                 println!("{result}");
@@ -506,12 +486,6 @@ pub fn entry() -> Result<()> {
                 "refresh-worker" | "worker" | "__refresh_worker"
             ) && sandbox.is_none()
             {
-                // Scheduled form from shell.rs: refresh-worker --sid SID
-                // --receipt PATH [--dry-run], with no --live/--confirm and
-                // no --sandbox. Forward to the live shell worker, which
-                // verifies token SID/session/profile before any work and
-                // returns early on --dry-run. run() still bails when the
-                // live-installer feature is off.
                 if out.is_some() {
                     bail!("Mixed or custom paths are not allowed with refresh-worker");
                 }
@@ -523,7 +497,6 @@ pub fn entry() -> Result<()> {
                 if is_mutating(&action) {
                 }
                 let base = sandbox.context("Specify --sandbox DIR")?;
-                // Reject accidental live paths in sandbox mode (existing guarantee).
                 let result = run(
                     &run_action,
                     &s,

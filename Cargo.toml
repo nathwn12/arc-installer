@@ -26,13 +26,7 @@ windows-sys = { version = "0.61.2", features = [
  "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Console"
 ] }
 
-# GUI: Rune (anomalyco/rune), git-pinned to a dev rev — pre-release, no
-# crates.io release yet. Pin rule: one URL + one rev everywhere.
-# Lean set (post-1.0.1 diet): default-features=false + explicit runtime
-# features only. The window uses keyed elements, drag, scroll, overlay,
-# motion, raw Pixels previews (own PNG decode in src/png.rs), embedded
-# fonts and accessibility roles — no media, no Rune image codecs, no
-# svg, no text fields, no web/pdf/spell/devtools/headless paths.
+# Pin rule: one URL + one rev everywhere.
 rune = { git = "https://github.com/anomalyco/rune", rev = "0f59038a40e4134a89a31e1a58ff02065b435d07", default-features = false, features = [
   "accessibility", "embedded-fonts", "text-selection", "uber-shaders",
 ] }

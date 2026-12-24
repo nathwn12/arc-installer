@@ -54,7 +54,6 @@ fn packs() -> Vec<Pack> {
     ]
 }
 
-// Documented dark-grey hashes from docs/arc-dark-grey-variant.md.
 const DARK_DOC: [(&str, &str); 3] = [
     (
         "imageres.dll",

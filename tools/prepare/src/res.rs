@@ -251,9 +251,6 @@ fn write_chunk(dest: &Path, chunk: &[&UpdateOp]) -> Result<(), String> {
     }
 }
 
-/// Mirrors the PowerShell recolor script's session chunking: close a chunk
-/// before adding an op when it already holds `max_ops` ops, or when the added
-/// op would push its byte total past `max_bytes`.
 pub fn write_ops(
     dest: &Path,
     ops: &[UpdateOp],

@@ -1,0 +1,39 @@
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-latest
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build release exe
+        shell: pwsh
+        run: cargo build --release
+      - name: Upsert rolling release on fixed tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $notes = "ArcInstaller $version (rolling build)`n`nCommit: ${{ github.sha }}`nBuilt: $date (UTC)`n`nDownload ArcInstaller.exe and run it. See README.md for usage."
+          gh release view latest 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create latest --title "ArcInstaller latest" --notes $notes target\release\ArcInstaller.exe
+          } else {
+            gh release upload latest target\release\ArcInstaller.exe --clobber
+            gh release edit latest --title "ArcInstaller latest" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

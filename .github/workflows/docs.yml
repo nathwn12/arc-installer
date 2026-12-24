@@ -1,4 +1,3 @@
-# Docs gate: strict phase-2 enforcement for this repository.
 name: docs
 
 on:
@@ -18,7 +17,6 @@ jobs:
   docs:
     runs-on: windows-latest
     timeout-minutes: 10
-    # No package.json or lockfile for docs-check.mjs, so no cache applies.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

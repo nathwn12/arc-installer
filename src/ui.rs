@@ -1,6 +1,3 @@
-//! ArcInstaller window, on Rune. One `State`, one `view` fn; background
-//! work (install actions, preview decode) runs on threads and reports back
-//! through mpsc channels consumed in `poll`, woken via the setup `Waker`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -31,7 +28,6 @@ fn variant_label(id: &str) -> &'static str {
 }
 
 fn accent() -> Color {
-    // #2B6CA8: white text on this accent is 5.51:1 (WCAG AA).
     Color::srgb_u8(0x2B, 0x6C, 0xA8)
 }
 
@@ -40,19 +36,14 @@ fn panel() -> Color {
 }
 
 fn danger() -> Color {
-    // #BE332B: white text on this red is 5.68:1 (WCAG AA).
     Color::srgb_u8(0xBE, 0x33, 0x2B)
 }
 
 fn accent_text() -> Color {
-    // #7FB3E6 on panel #2D2D30 is 6.21:1 (WCAG AA). The fill accent as
-    // text on charcoal is only 2.49:1, so text on dark uses this lift.
     Color::srgb_u8(0x7F, 0xB3, 0xE6)
 }
 
 fn danger_text() -> Color {
-    // #FF8A80 on panel #2D2D30 is 6.01:1 (WCAG AA); the fill red as
-    // text on charcoal is only 2.42:1.
     Color::srgb_u8(0xFF, 0x8A, 0x80)
 }
 
@@ -204,14 +195,6 @@ fn scope_text() -> &'static str {
     "Preview only: no system files are changed."
 }
 
-/// Embedded per-variant preview icons (assets/preview-{variant}.png):
-/// the payload store's group `#3` largest member, extracted ahead of time
-/// so the first paint shows the preview immediately instead of waiting on
-/// the full payload decompress plus a theme-PE transplant. Regenerate
-/// with `ArcInstaller preview --variant <id> --blue 0 --dark 0 --out assets/preview-<id>.png`
-/// (explicit zero brightness: the CLI would otherwise inherit the recorded
-/// install's brightness and bake the adjustment into the asset)
-/// whenever the payload is rebuilt; the drift test below enforces this.
 fn preview_asset(variant: &str) -> Option<&'static [u8]> {
     match variant {
         "arc" => Some(include_bytes!("../assets/preview-arc.png")),
@@ -229,31 +212,19 @@ fn load_base(variant: &str) -> anyhow::Result<RgbaImage> {
             return Ok(RgbaImage::new(w, h, px));
         }
     }
-    // Fallback (no embedded preview for this variant): the original
-    // stock-read + theme-PE transplant decode.
     let stock = crate::payload::stock_bytes(PREVIEW_NAME)?;
     let theme = crate::payload::theme_pe(variant, PREVIEW_NAME, &stock)?;
     crate::merge::preview(&theme)
 }
 
-/// Publish `rgba` into a preview slot. The slot's `Pixels` handle is
-/// stable for the window's lifetime (created once in `State::new`):
-/// `set` on the same handle reuses its atlas slot, while a fresh handle
-/// per publish forces a new slot allocation + full upload every frame
-/// (the egui UI's `set_texture` reused one `TextureHandle` the same
-/// way). This is Rune's documented streaming path.
 fn publish(pixels: &Pixels, rgba: &RgbaImage) {
     pixels.set(rgba.w, rgba.h, rgba.px.clone());
 }
 
-/// Clear a preview slot (`size() == (0, 0)` shows "no preview") without
-/// replacing its stable handle.
 fn clear_preview(pixels: &Pixels) {
     pixels.set(0, 0, Vec::new());
 }
 
-/// 20x20 checkerboard tile (10px cells, rgb(58) on transparent), tiled
-/// behind the preview images like the previous UI's painted checker.
 fn checkerboard() -> Pixels {
     let side = 20u32;
     let mut px = vec![0u8; (side * side * 4) as usize];
@@ -286,8 +257,6 @@ struct State {
     last_output: String,
     last_error: Option<String>,
     base: Option<(String, RgbaImage)>,
-    // Stable preview handles, published via `set` (see `publish`),
-    // never replaced, so Rune reuses the atlas slot across drags.
     before: Pixels,
     after: Pixels,
     checker: Pixels,
@@ -336,9 +305,6 @@ impl State {
         }
     }
 
-    /// Whether confirming `kind` now would act on the real install:
-    /// LiveInstall always; Apply/Revert/Repair/Uninstall/Refresh iff a
-    /// recorded install exists; everything else is a sandbox preview.
     fn live_now(&self, kind: ConfirmKind) -> bool {
         #[cfg(feature = "live-installer")]
         {
@@ -377,9 +343,6 @@ impl State {
         self.spawn(kind.action());
     }
 
-    /// Start cooperative progress/cancel wiring for one worker run.
-    /// Only the build-based actions (install, merge) are cancellable;
-    /// the flag is cleared again once the worker reports it is applying.
     fn begin_job(&mut self, action: &str) -> Option<crate::Job> {
         let (ptx, prx) = mpsc::channel();
         let flag = Arc::new(AtomicBool::new(false));
@@ -451,8 +414,6 @@ impl State {
     }
 
     fn spawn_status(&mut self, action: &'static str) {
-        // status/verify are read-only: run them against the LIVE paths so
-        // the answer reflects the real install, not a fresh sandbox copy.
         if self.busy {
             return;
         }
@@ -463,9 +424,6 @@ impl State {
         self.receiver = Some(rx);
         self.busy = true;
         self.last_action = Some(action.to_owned());
-        // Read-only status/verify run with live=true so the report reflects
-        // the real install. Without the live feature they fall back to the
-        // sandbox paths, mirroring the lifecycle-button routing.
         let use_live = {
             #[cfg(feature = "live-installer")]
             {
@@ -496,7 +454,6 @@ impl State {
         });
     }
 
-    /// Consume one action result, if any. True when state changed.
     fn poll_receiver(&mut self) -> bool {
         let Some(rx) = self.receiver.as_ref() else {
             return false;
@@ -553,8 +510,6 @@ impl State {
         }
     }
 
-    /// Drain worker progress lines into the status text. An "Applying"
-    /// line ends the cancellable build phase. True on change.
     fn poll_progress(&mut self) -> bool {
         let Some(rx) = self.progress_rx.as_ref() else {
             return false;
@@ -570,9 +525,6 @@ impl State {
         changed
     }
 
-    /// Drive the preview image: collect a finished background load, kick
-    /// the next one when the base variant is missing, and re-adjust the
-    /// after image locally when only brightness changed. True on change.
     fn sync_preview(&mut self) -> bool {
         let key = (
             self.settings.variant.clone(),
@@ -584,8 +536,6 @@ impl State {
         }
         let mut changed = false;
 
-        // Collect a finished background load, if any. A result for a stale
-        // variant is dropped; the current variant loads next.
         if self.preview_rx.is_some() {
             let outcome = match self.preview_rx.as_ref().unwrap().try_recv() {
                 Ok(v) => Some(v),
@@ -620,8 +570,6 @@ impl State {
             self.base = None;
             clear_preview(&self.before);
             clear_preview(&self.after);
-            // Load off the UI thread: payload decode plus PE rebuild must
-            // never block the first paint or a variant switch.
             let (tx, rx) = mpsc::channel();
             self.preview_rx = Some(rx);
             let variant = self.settings.variant.clone();
@@ -637,7 +585,6 @@ impl State {
             return true;
         }
 
-        // Base image is ready: brightness adjustment is cheap and local.
         if let Some((_, rgba)) = &self.base {
             let mut adjusted = rgba.clone();
             crate::color::adjust_sized(
@@ -646,11 +593,7 @@ impl State {
                 adjusted.h as usize,
                 &self.settings,
             );
-            // Move the adjusted buffer (no second clone) into the
-            // stable handle; see `publish`.
             self.after.set(adjusted.w, adjusted.h, adjusted.px);
-            // Commit the key only after a successful load, so a transient
-            // failure retries instead of poisoning the preview.
             self.preview_key = Some(key);
             changed = true;
         }
@@ -663,7 +606,6 @@ fn setup(s: &mut State, waker: Waker) {
 }
 
 fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
-    // Progress first, so a completion landing in the same tick wins.
     let c = s.poll_progress();
     let a = s.poll_receiver();
     let b = s.sync_preview();
@@ -690,7 +632,6 @@ fn sep(t: &tok::Theme) -> El {
     el().w_full().h(1.0).fill(t.separator)
 }
 
-/// A small filled button: keyed, labelled, disabled-aware.
 fn btn(
     key: &str,
     label: &str,
@@ -699,8 +640,6 @@ fn btn(
     disabled: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    // Disabled controls get no press handler at all (El::disabled dims and
-    // de-focuses, but a disabled button must also not accept presses).
     let mut e = el()
         .key(key.to_owned())
         .role("button")
@@ -786,8 +725,6 @@ fn status_panel(s: &State, t: &tok::Theme) -> El {
 }
 
 fn slider_el(s: &State, t: &tok::Theme) -> El {
-    // 124px (not 150): with the Darker/value/Brighter labels and gaps the row
-    // must fit the left column's content width without clipping "Brighter".
     let (w, h, kd, bar) = (124.0, 28.0, 18.0, 4.0);
     let travel = w - kd;
     let frac = ((s.settings.dark as f32 + 100.0) / 200.0).clamp(0.0, 1.0);
@@ -953,8 +890,6 @@ fn left_column(s: &State, t: &tok::Theme) -> El {
             .gap(8.0)
             .items_center()
             .child(text("Brightness").font(STRONG).color(t.text).grow(1.0))
-            // Inset ring: this button sits flush at the scroll column's
-            // right edge, where the default outset ring would clip.
             .child(
                 btn(
                     "reset-brightness",
@@ -1370,8 +1305,6 @@ fn confirm_overlay(s: &State, t: &tok::Theme) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // Default keyboard focus ring for every focusable control that does
-    // not set its own (Rune paints it just outside the border box).
     cx.focus_ring(2.0, 1.0, accent_text());
     let t = tok::theme(true);
     let main = row()
@@ -1413,17 +1346,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub fn launch(settings: Settings) -> anyhow::Result<()> {
-    // Window/taskbar icon: Rune does not load the exe's icon resource by
-    // itself (platform/app_icon.rs), so point it at RT_GROUP_ICON 1 — the
-    // id build.rs's winresource set_icon embeds icon/ArcInstaller.ico under.
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
-    // Compact relaxed default: the old-days small window feel (the
-    // legacy WinForms form was 560 wide). 610x760 by default (tall
-    // enough that Install ARC and Restore original icons are both
-    // fully visible without scrolling at the default size), resizable
-    // down to 500x440; Rune runs its lean explicit feature set (see
-    // Cargo.toml).
     let spec = AppSpec {
         min_size: Some((500.0, 440.0)),
         setup: Some(setup),
@@ -1432,8 +1356,6 @@ pub fn launch(settings: Settings) -> anyhow::Result<()> {
         ..AppSpec::without_init("ArcInstaller", (610.0, 760.0), view)
     };
     spec.with_state(State::new(settings))
-        // Our own argv carries arc-installer flags (menu, --variant, ...);
-        // give Rune an empty argv so its tooling parser never sees them.
         .args(Vec::<String>::new())
         .try_run()
         .map_err(|err| anyhow::anyhow!(err))
@@ -1568,13 +1490,6 @@ mod tests {
 
     #[test]
     fn preview_publish_reuses_stable_pixels_handles() {
-        // Regression: publishing a preview frame must reuse the slot's
-        // `Pixels` handle. `set` on the same handle reuses its atlas
-        // slot; replacing the handle per publish forced a fresh slot
-        // allocation + full upload on every brightness change, which
-        // made the preview lag while dragging the slider. The egui UI
-        // had the same reuse semantics (`set_texture` kept one
-        // `TextureHandle` and called `set` on it).
         let mut st = State::new(Settings::default());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while st.preview_key.is_none() {
@@ -1590,8 +1505,6 @@ mod tests {
         let before_src = std::sync::Arc::clone(&st.before.source);
         let after_src = std::sync::Arc::clone(&st.after.source);
 
-        // Brightness-only change (a slider drag tick): the after frame
-        // republishes onto the same handle, before is untouched.
         st.settings.blue = -50;
         st.settings.dark = -50;
         assert!(st.sync_preview(), "brightness change must republish");
@@ -1605,8 +1518,6 @@ mod tests {
         );
         assert_eq!(st.after.size(), (256, 256));
 
-        // Variant switch clears both slots synchronously (next load is
-        // in flight), still on the same stable handles.
         st.settings.variant = "dark-grey".to_owned();
         assert!(st.sync_preview(), "variant switch must clear + spawn load");
         assert_eq!(st.before.size(), (0, 0));
@@ -1625,10 +1536,6 @@ mod tests {
     fn rune_variant_press_and_confirm_open_and_cancel() {
         use rune::{Env, Runtime};
         let state = State::new(Settings::default());
-        // Taller than the shipping 610x760 window so the Advanced toggle
-        // is inside the left scroll viewport for the pointer presses.
-        // (720px stopped being enough once buttons/gaps grew to the
-        // 16x10-padding / 8px-spacing sizing.)
         let mut rt = Runtime::new(state, view, (600.0, 900.0), Env::new(true, 2.0));
         rt.frame(0.0);
         let press = |rt: &mut Runtime<State>, key: &str| {
@@ -1642,9 +1549,6 @@ mod tests {
         assert_eq!(rt.state.settings.dark, 0);
         press(&mut rt, "advanced-toggle");
         assert!(rt.state.show_advanced);
-        // The Tinkering row sits below the left scroll fold at any sane
-        // test height, so open the confirm the way its button does
-        // (pending = Some(kind)) and drive the modal itself by pointer.
         rt.update(|s, _| s.pending = Some(ConfirmKind::Install));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.pending, Some(ConfirmKind::Install));
@@ -1662,8 +1566,6 @@ mod tests {
                 "missing embedded preview for {variant}: regenerate assets/preview-{variant}.png"
             );
             let asset = load_base(variant).expect("asset decode");
-            // Golden path the asset was extracted from: stock read +
-            // theme-PE transplant + PE icon selection.
             let stock = crate::payload::stock_bytes(PREVIEW_NAME).expect("stock bytes");
             let theme =
                 crate::payload::theme_pe(variant, PREVIEW_NAME, &stock).expect("theme PE");
@@ -1680,11 +1582,5 @@ mod tests {
         }
     }
 }
-
-
-
-
-
-
 
 

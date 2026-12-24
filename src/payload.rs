@@ -1,13 +1,3 @@
-//! Diff-from-stock LZMA payload store.
-//!
-//! Embedded: assets/payload.xz + assets/payload_index.bin (all five
-//! variants). A sidecar pack beside the exe
-//! (ArcInstaller-{variant}.pack.xz = u64le index_len || index || xz blob)
-//! remains as a fallback for builds without that variant embedded.
-//! Index: magic "ARCX1", u32 count, entries {u8 variant, u8 name, u8 kind,
-//! u32 id, u32 lang, u64 offset, u64 len} into the decompressed concat.
-//! `theme_pe` transplants the overrides onto the caller's stock bytes, so
-//! icons a theme never customized keep the target machine's stock bytes.
 
 use anyhow::{ensure, Context, Result};
 use std::path::PathBuf;
@@ -54,7 +44,6 @@ fn parse_index(bytes: &[u8]) -> Result<Vec<Entry>> {
             len: u64::from_le_bytes(g(o + 19, 8).try_into().unwrap()),
         };
         o += 27;
-        // Sentinel id: named resource, name follows as u16le len + utf8.
         let entry = if id == u32::MAX {
             ensure!(o + 2 <= bytes.len(), "payload index truncated");
             let nlen = u16::from_le_bytes(g(o, 2).try_into().unwrap()) as usize;
@@ -117,7 +106,6 @@ fn variant_index(variant: &str) -> Result<u8> {
         .with_context(|| format!("unknown theme or resource: {variant}"))
 }
 
-/// Overrides for (variant, name): (kind, name_form, lang, data) tuples.
 pub fn overrides(variant: &str, name: &str) -> Result<Vec<(u32, String, u32, Vec<u8>)>> {
     let vi = variant_index(variant)?;
     let ni = crate::NAMES
@@ -127,8 +115,6 @@ pub fn overrides(variant: &str, name: &str) -> Result<Vec<(u32, String, u32, Vec
     let (entries, raw): &(Vec<Entry>, Vec<u8>) = if EMBEDDED_VARIANTS.contains(&variant) {
         embedded()?
     } else {
-        // Leak-free bulk load: decompress per call is acceptable for the
-        // rare sidecar path; embedded is the cached hot path.
         let (es, rs) = sidecar(variant)?;
         let picked: Vec<(u32, String, u32, Vec<u8>)> = es
             .iter()
@@ -160,15 +146,11 @@ pub fn overrides(variant: &str, name: &str) -> Result<Vec<(u32, String, u32, Vec
         .collect())
 }
 
-/// Build the full theme PE for (variant, name) by transplanting its
-/// overrides onto `stock` (the target machine's pristine stock bytes).
 pub fn theme_pe(variant: &str, name: &str, stock: &[u8]) -> Result<Vec<u8>> {
     let ovs = overrides(variant, name)?;
     crate::merge::transplant(stock, &ovs)
 }
 
-/// Stock bytes for `name`: live SystemResources first, demo sandbox copy
-/// as fallback. Used by preview/selftest paths.
 pub fn stock_bytes(name: &str) -> Result<Vec<u8>> {
     let (_, system) = crate::live_paths();
     if let Ok(b) = std::fs::read(system.join(name)) {
@@ -178,8 +160,6 @@ pub fn stock_bytes(name: &str) -> Result<Vec<u8>> {
     std::fs::read(resources.join(name)).context("reading sandbox stock resources")
 }
 
-/// Verify every embedded pack (and any sidecar packs present) reconstructs
-/// to an MZ image. Returns the number of packs verified.
 pub fn verify() -> Result<usize> {
     let (entries, _) = embedded()?;
     ensure!(!entries.is_empty(), "empty embedded payload index");

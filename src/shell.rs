@@ -1,31 +1,3 @@
-//! Native Windows shell integration for ArcInstaller.
-//!
-//! Port of the shell-facing behaviour of `ARC-Icons.ps1`,
-//! `bin/ArcIcons-UserRefresh.ps1`, `bin/Refresh-UserIconCache.ps1` and the
-//! `scripts/*autorepair*` scripts. No legacy PowerShell script is ever invoked:
-//! session/profile discovery uses WTS + `ProfileList` through raw FFI, cache
-//! drops and explorer restarts use the filesystem and native utilities, and the
-//! scheduled tasks are managed with `schtasks.exe`.
-//!
-//! `run` is the single entry point. With `live == false` it only builds a
-//! deterministic plan string and never reads or writes the host, starts a
-//! process, or registers a task. With `live == true` it performs the real
-//! operation; live execution is never exercised by the unit tests.
-//!
-//! Worker transport: the one-shot Interactive task launches
-//! `ArcInstaller.exe refresh-worker --sid <SID> --receipt <PATH> [--dry-run]`.
-//! The coordinator's `main.rs` must forward those tokens to `run` (the whole
-//! action string is accepted, or the `ARCICONS_REFRESH_SID` /
-//! `ARCICONS_REFRESH_RECEIPT` / `ARCICONS_REFRESH_DRYRUN` environment variables
-//! may be used instead). `main.rs` must also accept `repair --live --confirm`,
-//! which is the command line registered by `task-on`.
-//!
-//! Limitations: session-to-profile matching uses the WTS user/domain name and
-//! the profile directory leaf (no SID-to-account translation); `schtasks.exe`
-//! cannot set the "Hidden" task flag or the exact battery settings of the
-//! original Task Scheduler COM registration; explorer restart in a foreign
-//! session is delegated to the Interactive worker and therefore needs that user
-//! to be logged on. All live paths are Windows x64 only.
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
@@ -112,7 +84,6 @@ fn apply_worker_tokens(spec: &mut WorkerSpec, tokens: &[&str]) {
         if t == "--dry-run" {
             spec.dry_run = true;
         } else if t == "--live" || t == "--confirm" {
-            // handled by the CLI layer; accepted here for tolerance
         } else if let Some(v) = t.strip_prefix("--sid=") {
             spec.sid = Some(v.to_string());
         } else if t == "--sid" && i + 1 < tokens.len() {
@@ -377,7 +348,6 @@ fn worker_plan(spec: &WorkerSpec) -> String {
     )
 }
 
-/// Native port entry point. `live == false` is a sandbox plan (no host I/O).
 pub fn run(action: &str, root: &Path, live: bool) -> Result<String> {
     match parse_action(action)? {
         ParsedAction::Refresh => {
@@ -952,10 +922,6 @@ fn refresh_all_live(root: &Path) -> Result<String> {
             continue;
         }
         {
-            // Every profile, including our own session, goes through the
-            // scheduled LIMITED worker. Restarting Explorer from this
-            // elevated process would leave Explorer running elevated,
-            // which breaks drag-and-drop elevation prompts for good.
             let (ok, note) = schedule_worker(root, p)?;
             if ok {
                 rows.push(format!(
@@ -1129,9 +1095,6 @@ fn refresh_worker_live(root: &Path, spec: &WorkerSpec) -> Result<String> {
             my_session, sid
         ));
     }
-    // Explorer must stop BEFORE the cache drop: while it runs, the
-    // iconcache databases are locked and remove_file silently fails,
-    // leaving the stale icons in place.
     let stopped = win::stop_explorer(my_session);
     if !stopped.is_empty() {
         std::thread::sleep(Duration::from_millis(1500));

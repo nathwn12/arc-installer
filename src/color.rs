@@ -1,16 +1,3 @@
-//! Pure colour transforms for ARC icon resources.
-//!
-//! `adjust` works on packed RGBA8 bytes (R,G,B,A). `recolor` handles one
-//! RT_ICON blob: a PNG or a BITMAPINFOHEADER DIB at 32/24/1/4/8 bpp.
-//!
-//! Two independent, smooth brightness curves, both signed -100..100 with
-//! 0 == identity and positive == lighten:
-//! * `blue`  - applied to blue-dominant pixels, weighted by a smooth affinity
-//!             derived from the original RGB. Neutral greys get none of it.
-//! * `dark`  - applied with the complementary weight, so saturated ARC blues
-//!             are left alone while neutral/dark greys are darkened/lightened.
-//! Both curves scale luminance only, preserving hue, saturation and alpha.
-//! With no adjustment the bytes are returned exactly unchanged.
 
 use anyhow::{anyhow, Result};
 
@@ -38,9 +25,6 @@ fn gamma(v: i16) -> f32 {
     }
 }
 
-// Dark-end exposure: below 0 the pow curve fixes white at 255, so highlights
-// barely move. An extra multiplier (1.0 at 0 to 0.25 at -100) crushes the
-// whole range toward near-black.
 fn exposure(v: i16) -> f32 {
     let t = (v as f32 / 100.0).clamp(-1.0, 1.0);
     if t < 0.0 {
@@ -50,8 +34,6 @@ fn exposure(v: i16) -> f32 {
     }
 }
 
-// Smooth blue dominance over R/G: 0 for neutral greys (and non-blue hues),
-// 1 for saturated blues. The deadzone covers the ARC neutral spread (<= 6/255).
 fn blue_affinity(r: u8, g: u8, b: u8) -> f32 {
     let dom = b as f32 / 255.0 - (r as f32 + g as f32) / 510.0;
     if dom <= 0.03 {
@@ -126,11 +108,6 @@ impl Xform {
         }
     }
 
-    // Crush, then add an AMOLED halo: originally-transparent pixels at
-    // Chebyshev distance 1 (alpha 56*eff) or 2 (16*eff) from the silhouette
-    // take the mean crushed colour of neighbouring shape pixels. Original
-    // alpha of every non-zero-alpha pixel is preserved exactly; at zero or
-    // positive adjustment eff is 0 and no halo is written.
     fn rgba_sized(&self, buf: &mut [u8], w: usize, h: usize) {
         if !self.active() || buf.len() < w * h * 4 {
             return;
@@ -197,7 +174,6 @@ impl Xform {
     }
 }
 
-/// In-place transform of packed RGBA8 (R,G,B,A) pixels. Alpha is never touched.
 pub fn adjust(rgba: &mut [u8], s: &crate::Settings) {
     let xf = Xform::new(s);
     if xf.active() {
@@ -205,8 +181,6 @@ pub fn adjust(rgba: &mut [u8], s: &crate::Settings) {
     }
 }
 
-/// Sized transform: crush plus AMOLED halo on transparent neighbours.
-/// Alpha of originally-opaque pixels is preserved exactly.
 pub fn adjust_sized(rgba: &mut [u8], w: usize, h: usize, s: &crate::Settings) {
     let xf = Xform::new(s);
     if xf.active() {
@@ -337,9 +311,6 @@ fn recolor_dib(bytes: &[u8], xf: &Xform) -> Result<Vec<u8>> {
     let mut out = bytes.to_vec();
     match plan.kind {
         Kind::Dib32 => {
-            // Build an RGBA view for the sized halo pass. Silhouette is the
-            // alpha byte when any is set, else the AND mask (unmasked =
-            // visible). All-zero-alpha maskless DIBs get crush only.
             let (w, h) = (plan.width, plan.height);
             let mut rgba = vec![0u8; w * h * 4];
             let mut orig_alpha = vec![0u8; w * h];
@@ -369,8 +340,6 @@ fn recolor_dib(bytes: &[u8], xf: &Xform) -> Result<Vec<u8>> {
                     rgba[i * 4 + 3] = synth_a;
                 }
             }
-            // A second pass fixes synthetic alpha when no alpha byte is set
-            // anywhere but a mask exists: unmasked pixels are the shape.
             if !any_alpha {
                 if let Some(m) = plan.mask_offset {
                     for y in 0..h {
@@ -447,7 +416,6 @@ fn recolor_dib(bytes: &[u8], xf: &Xform) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Recolor one RT_ICON resource blob (PNG or DIB). Zero adjustment is exact.
 pub fn recolor(bytes: &[u8], s: &crate::Settings) -> Result<Vec<u8>> {
     let xf = Xform::new(s);
     if !xf.active() {
@@ -595,8 +563,6 @@ mod tests {
 
     #[test]
     fn recolor_dib24_respects_and_mask() {
-        // 2x2 icon DIB, 24bpp: row stride is DWORD-aligned to 8 bytes, so the
-        // visible pixels sit at 40..43 and 43..46, not at 4-byte steps.
         let mut b = vec![0u8; 64];
         b[0..4].copy_from_slice(&40u32.to_le_bytes());
         b[4..8].copy_from_slice(&2i32.to_le_bytes());
@@ -617,8 +583,6 @@ mod tests {
 
     #[test]
     fn recolor_indexed_only_touches_palette_rgb() {
-        // 4bpp icon DIB with clrUsed=2: 8-byte palette at 40..48, XOR at 48,
-        // AND mask at 56. Index byte 0x01 makes pixel (1,0) use palette[1].
         let mut b = vec![0u8; 64];
         b[0..4].copy_from_slice(&40u32.to_le_bytes());
         b[4..8].copy_from_slice(&2i32.to_le_bytes());
@@ -643,8 +607,6 @@ mod tests {
 
     #[test]
     fn recolor_png_zero_exact_and_changes() {
-        // Uses crate::png (hand codec) instead of the removed image crate;
-        // same assertions: zero adjustment is byte-exact, alpha preserved.
         let buf = vec![
             200, 90, 40, 255, 40, 50, 60, 0, 128, 128, 128, 128, 10, 20, 30, 255,
         ];
@@ -654,8 +616,6 @@ mod tests {
         assert_ne!(out, png);
         let (_, _, decoded) = crate::png::decode(&out).unwrap();
         let alphas: Vec<u8> = decoded.chunks_exact(4).map(|p| p[3]).collect();
-        // Opaque/semi alphas preserved; the transparent blue-ish pixel next
-        // to the shape gains a faint halo at -50 (eff scaled).
         assert_eq!(alphas[0], 255);
         assert_eq!(alphas[2], 128);
         assert_eq!(alphas[3], 255);
@@ -663,7 +623,6 @@ mod tests {
     }
 
     fn sized_fixture() -> Vec<u8> {
-        // 9x9: centre 3x3 grey 200 opaque at (3..6,3..6), rest transparent.
         let mut v = vec![0u8; 9 * 9 * 4];
         for y in 3..6 {
             for x in 3..6 {
