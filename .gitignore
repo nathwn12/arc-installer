@@ -17,3 +17,4 @@ desktop.ini
 __pycache__/
 # stock Windows DLL resources: extracted inputs for tools/prepare, never redistributed
 /assets/stock/
+.tear-failures/
