@@ -35,6 +35,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "0f59038a40e4134a89a31
 default = ["live-installer"]
 live-installer = []
 
+[dev-dependencies]
+tear-pbt = { git = "https://github.com/anomalyco/tear", tag = "v0.4.0" }
+
 [build-dependencies]
 winresource = "0.1"
 
