@@ -13,17 +13,7 @@
   <a href="https://github.com/nathwn12/arc-installer/actions/workflows/ci.yml"><img src="https://github.com/nathwn12/arc-installer/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-<p align="center">
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#why-arcinstaller">Why</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#usage">Usage</a> ·
-  <a href="#requirements">Requirements</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#troubleshooting">Troubleshooting</a> ·
-  <a href="#license">License</a>
-</p>
+<p align="center"><a href="#quick-start">Quick Start</a> · <a href="#why-arcinstaller">Why</a> · <a href="#features">Features</a> · <a href="#how-it-works">How it works</a> · <a href="#usage">Usage</a> · <a href="#requirements">Requirements</a> · <a href="#development">Development</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#license">License</a></p>
 
 ## Quick Start
 
