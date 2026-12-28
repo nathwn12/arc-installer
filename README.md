@@ -97,6 +97,8 @@ cargo test
 cargo test --no-default-features
 ```
 
+> **Optional — Whizzler:** `whizzler build --release` also works and is verified here; whizzler is a drop-in cargo replacement (same `Cargo.toml`/`Cargo.lock`, with per-build revert via `--codegen llvm` or plain `cargo`).
+
 The result is `target\release\ArcInstaller.exe`. Prove the artefact with `.\target\release\ArcInstaller.exe --selftest` (exit 0 means every payload verifies and every variant preview renders).
 
 ## Troubleshooting
