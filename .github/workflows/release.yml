@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Build release exe
         shell: pwsh
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Upsert rolling release on fixed tag
         shell: pwsh
         env:
