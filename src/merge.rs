@@ -1,4 +1,4 @@
-﻿//! PE RT_ICON / RT_GROUP_ICON merge for the ARC icon theme.
+//! PE RT_ICON / RT_GROUP_ICON merge for the ARC icon theme.
 //! new output file and refuses paths under the live Windows directory.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -205,18 +205,6 @@ fn read_resources(b: &[u8]) -> Result<Vec<ResEntry>> {
 
 #[derive(Clone, Copy, Debug)]
 struct GrpEntry {
-    #[allow(dead_code)]
-    w: u8,
-    #[allow(dead_code)]
-    h: u8,
-    #[allow(dead_code)]
-    colors: u8,
-    #[allow(dead_code)]
-    reserved: u8,
-    #[allow(dead_code)]
-    planes: u16,
-    #[allow(dead_code)]
-    bits: u16,
     bytes: u32,
     id: u16,
 }
@@ -233,12 +221,6 @@ fn grp_entries(b: &[u8]) -> Result<Vec<GrpEntry>> {
             break;
         }
         v.push(GrpEntry {
-            w: b[o],
-            h: b[o + 1],
-            colors: b[o + 2],
-            reserved: b[o + 3],
-            planes: rd_u16(b, o + 4)?,
-            bits: rd_u16(b, o + 6)?,
             bytes: rd_u32(b, o + 8)?,
             id: rd_u16(b, o + 12)?,
         });

@@ -222,6 +222,4 @@ mod tests {
         png[16 + 12] = 1;
         assert!(decode(&png).is_none());
     }
-    #[allow(dead_code)]
-    fn _err(_: anyhow::Error) {}
 }
