@@ -1,16 +1,16 @@
-<p align="center">
-  <img src="docs/screenshots/rust-main.png" width="520" alt="The ArcInstaller main window." />
-</p>
-
 <h1 align="center">ArcInstaller</h1>
 
-<p align="center"><strong>Install, remove, and repair the ARC icon theme on Windows 10 and 11 — one portable exe with the theme payload embedded, no runtime or network needed to run it.</strong></p>
+<p align="center"><strong>Install, remove, and repair the ARC icon theme on Windows 10 and 11 with one portable exe containing the embedded theme payload.</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence" /></a>
   <img src="https://img.shields.io/badge/language-Rust-orange?logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-2b3137?logo=windows&logoColor=white" alt="Windows 10 and 11" />
   <a href="https://github.com/nathwn12/arc-installer/actions/workflows/ci.yml"><img src="https://github.com/nathwn12/arc-installer/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/rust-main.png" width="520" alt="The ArcInstaller main window." />
 </p>
 
 <p align="center"><a href="#quick-start">Quick Start</a> · <a href="#why-arcinstaller">Why</a> · <a href="#features">Features</a> · <a href="#how-it-works">How it works</a> · <a href="#usage">Usage</a> · <a href="#requirements">Requirements</a> · <a href="#development">Development</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#license">License</a></p>
@@ -33,10 +33,10 @@ From the command line, a live write needs both flags together:
 Prove a built artefact verifies before trusting it:
 
 ```powershell
-.\target\release\ArcInstaller.exe --selftest
+.\ArcInstaller.exe --selftest
 ```
 
-Exit 0 means every payload verifies and every variant preview renders.
+Selftest reports verified resources and rendered previews. Missing sidecar packs are skipped.
 
 ## Why ArcInstaller
 
@@ -72,7 +72,7 @@ Exit 0 means every payload verifies and every variant preview renders.
 | `--blue`, `--dark` | Brightness adjustment, -100 to 100 |
 | `--live --confirm` | Required together for any action that writes to this PC |
 | `--dry-run` | Preview a mutating action without writing |
-| `--selftest` | Verify every payload and render every variant preview |
+| `--selftest` | Selftest reports verified resources and rendered previews. Missing sidecar packs are skipped. |
 | `--help` | Print the usage text |
 
 GUI first: launch with no arguments, pick a variant, set the brightness slider, then choose **Install ARC**. After an install, **Restore original icons** puts the stock icons back.
@@ -97,9 +97,7 @@ cargo test
 cargo test --no-default-features
 ```
 
-> **Optional — Whizzler:** `whizzler build --release` also works and is verified here; whizzler is a drop-in cargo replacement (same `Cargo.toml`/`Cargo.lock`, with per-build revert via `--codegen llvm` or plain `cargo`).
-
-The result is `target\release\ArcInstaller.exe`. Prove the artefact with `.\target\release\ArcInstaller.exe --selftest` (exit 0 means every payload verifies and every variant preview renders).
+The result is `target\release\ArcInstaller.exe`. Prove the artefact with `.\target\release\ArcInstaller.exe --selftest`. Selftest reports verified resources and rendered previews. Missing sidecar packs are skipped.
 
 ## Troubleshooting
 
