@@ -182,7 +182,6 @@ fn badge_text(recorded: &Option<Settings>) -> String {
 }
 
 #[cfg(all(test, feature = "live-installer"))]
-#[allow(unused_variables)]
 fn confirm_scope(kind: ConfirmKind) -> &'static str {
     #[cfg(feature = "live-installer")]
     if kind == ConfirmKind::LiveInstall {

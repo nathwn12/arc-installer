@@ -1,8 +1,6 @@
 //! shelling out: privileges are enabled in-process, ownership/DACL are written
 //! with `NtSetSecurityObject`, hardlink siblings are enumerated with
 
-#![allow(dead_code)]
-
 use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::{self, Read};
